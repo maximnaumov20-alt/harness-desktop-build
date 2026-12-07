@@ -5680,6 +5680,16 @@ fn persist_workflow_completion_or_cancellation(
     apply_workflow_completion_or_cancellation(&db, run)
 }
 
+fn dispatch_next_queued_workflow(app: &tauri::AppHandle) -> Result<Option<i64>, String> {
+    let mut db = open_memory_db(app)?;
+    let claimed = claim_next_queued_workflow(&mut db)?;
+    drop(db);
+    if let Some(run_id) = claimed {
+        spawn_workflow_run(app.clone(), run_id);
+    }
+    Ok(claimed)
+}
+
 fn spawn_workflow_run(app: tauri::AppHandle, run_id: i64) {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = execute_workflow_run(app.clone(), run_id).await {
@@ -5689,6 +5699,11 @@ fn spawn_workflow_run(app: tauri::AppHandle, run_id: i64) {
                     .push(format!("Критическая ошибка workflow: {error}"));
                 let _ = persist_workflow_failure_or_cancellation(&app, &mut run);
             }
+        }
+        // A terminal or approval-waiting run no longer occupies the execution
+        // slot. Dispatch only after its final state has been persisted.
+        if let Err(error) = dispatch_next_queued_workflow(&app) {
+            tracing::error!(run_id, %error, "Не удалось запустить следующую задачу Workflow");
         }
     });
 }
@@ -5707,9 +5722,9 @@ fn start_workflow(
         return Err("Входная задача превышает 20 КБ".into());
     }
     let mut db = open_memory_db(&app)?;
-    let run_id = create_workflow_run_record(&mut db, id, &input, &workspace, "running", 0)?;
+    let run_id = create_workflow_run_record(&mut db, id, &input, &workspace, "queued", 0)?;
     drop(db);
-    spawn_workflow_run(app, run_id);
+    dispatch_next_queued_workflow(&app)?;
     Ok(run_id)
 }
 
@@ -5766,13 +5781,7 @@ fn claim_next_queued_workflow(db: &mut Connection) -> Result<Option<i64>, String
 
 #[tauri::command]
 fn start_next_queued_workflow(app: tauri::AppHandle) -> Result<Option<i64>, String> {
-    let mut db = open_memory_db(&app)?;
-    let claimed = claim_next_queued_workflow(&mut db)?;
-    drop(db);
-    if let Some(run_id) = claimed {
-        spawn_workflow_run(app, run_id);
-    }
-    Ok(claimed)
+    dispatch_next_queued_workflow(&app)
 }
 
 #[tauri::command]
@@ -5829,7 +5838,10 @@ fn enqueue_workflow(
         return Err("Приоритет должен быть от -10 до 10".into());
     }
     let mut db = open_memory_db(&app)?;
-    create_workflow_run_record(&mut db, id, &input, &workspace, "queued", priority)
+    let run_id = create_workflow_run_record(&mut db, id, &input, &workspace, "queued", priority)?;
+    drop(db);
+    dispatch_next_queued_workflow(&app)?;
+    Ok(run_id)
 }
 
 fn request_workflow_run_cancellation(db: &Connection, run_id: i64) -> Result<(), String> {
@@ -7839,6 +7851,13 @@ pub fn run() {
             app.manage(Mutex::new(ManagedLlamaServer::default()));
             app.manage(permission_gate::ApprovalCoordinator::new());
             db.execute("UPDATE workflow_runs SET status='interrupted',updated_at=CURRENT_TIMESTAMP WHERE status='running'", [])?;
+            drop(db);
+            // Queued work is safe to dispatch after startup. Interrupted work
+            // is intentionally not replayed automatically because its last
+            // external side effect may have completed before the crash.
+            if let Err(error) = dispatch_next_queued_workflow(&handle) {
+                tracing::error!(%error, "Не удалось восстановить очередь Workflow при запуске");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![check_model_server, list_models, inspect_runtime, get_system_telemetry, run_model_benchmark, list_benchmark_runs, get_llm_capacity, list_gguf_models, list_llama_profiles, save_llama_profile, delete_llama_profile, list_agent_model_profiles, save_agent_model_profile, delete_agent_model_profile, get_llama_server_status, probe_llama_health, get_runtime_settings, save_runtime_settings, list_runtime_events, start_llama_server, start_llama_profile, switch_llama_profile, inspect_llama_profile, restart_llama_server, get_llama_server_log, stop_llama_server, list_model_routes, save_model_route, delete_model_route, route_model, list_workspace, run_agent, run_team, get_medical_data_consent, set_medical_data_consent, save_memory, list_memories, search_memories, delete_memory, list_agent_profiles, save_agent_profile, delete_agent_profile, run_custom_agent, list_workflows, save_workflow, delete_workflow, run_workflow, start_workflow, get_workflow_run_result, resume_workflow_run, enqueue_workflow, start_next_queued_workflow, cancel_workflow_run, list_workflow_runs, list_mcp_servers, save_mcp_server, delete_mcp_server, discover_mcp_tools, approval_queue_status, list_pending_actions, decide_pending_action, github_integration::github_start_device_flow, github_integration::github_poll_device_flow, github_integration::github_get_status, github_integration::github_list_repositories, github_integration::github_disconnect, check_for_updates, download_update_installer, install_downloaded_update, open_update_release])
