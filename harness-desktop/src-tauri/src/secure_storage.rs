@@ -159,7 +159,9 @@ fn unprotect_key(protected: &[u8]) -> Result<SecretKey, String> {
     let mut key = [0_u8; KEY_LEN];
     // SAFETY: output was validated to contain exactly KEY_LEN bytes.
     unsafe { key.copy_from_slice(std::slice::from_raw_parts(buffer.pointer, buffer.length)) };
-    Ok(SecretKey::from_bytes(key))
+    let secret = SecretKey::from_bytes(key);
+    key.zeroize();
+    Ok(secret)
 }
 
 /// Opens a SQLCipher database and applies the key before the first SQL statement.
@@ -204,7 +206,7 @@ mod tests {
 
         let persisted = fs::read(directory.path().join(DPAPI_FILE_NAME)).expect("read protected key file");
         assert!(!persisted.is_empty());
-        assert_ne!(&persisted[..persisted.len().min(16)], &first.0[..16]);
+        assert!(!persisted.windows(KEY_LEN).any(|window| window == &first.0[..]));
     }
 
     #[test]
