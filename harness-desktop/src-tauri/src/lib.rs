@@ -2,6 +2,8 @@ pub mod agent;
 pub mod permission_gate;
 #[cfg(windows)]
 pub mod secure_storage;
+#[cfg(windows)]
+pub mod secure_storage_migration;
 
 use futures::future::join_all;
 use rusqlite::{params, Connection, OptionalExtension};
