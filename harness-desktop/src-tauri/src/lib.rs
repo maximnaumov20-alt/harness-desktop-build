@@ -5138,7 +5138,9 @@ fn apply_workflow_run_transition(
              cancel_requested=0,updated_at=CURRENT_TIMESTAMP
          WHERE id=?8 AND status=?9
            AND pending_node IS ?10
-           AND pending_node_fingerprint IS ?11",
+           AND pending_node_fingerprint IS ?11
+           AND (?1 != 'running' OR
+                (SELECT COUNT(*) FROM workflow_runs WHERE status='running') < 1)",
             params![
                 run.status,
                 results,
@@ -5442,12 +5444,18 @@ async fn run_workflow(
         return Err("Входная задача превышает 20 КБ".into());
     }
     let mut db = open_memory_db(&app)?;
-    let run_id = create_workflow_run_record(&mut db, id, &input, &workspace, "running", 0)?;
+    let run_id = create_workflow_run_record(&mut db, id, &input, &workspace, "queued", 0)?;
     drop(db);
-    let mut run = load_workflow_run(&app, run_id)?;
-    run.events.push(format!("Запуск workflow #{run_id}"));
-    persist_workflow_run(&app, &run)?;
-    execute_workflow_run(app, run_id).await
+    dispatch_next_queued_workflow(&app)?;
+    let run = load_workflow_run(&app, run_id)?;
+    let workflow_name = {
+        let db = open_memory_db(&app)?;
+        db.query_row("SELECT name FROM workflows WHERE id=?1", [id], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(|error| format!("Workflow не найден: {error}"))?
+    };
+    workflow_result(&run, workflow_name, None)
 }
 
 #[tauri::command]
@@ -6183,6 +6191,32 @@ mod workflow_tests {
             })
             .unwrap();
         assert_eq!(status, "running");
+    }
+
+    #[test]
+    fn workflow_resume_transition_respects_global_active_run_limit() {
+        let db = transition_test_db();
+        db.execute(
+            "INSERT INTO workflow_runs(
+                id,status,results_json,events_json,approved_nodes,pending_node,
+                pending_node_fingerprint,error,cancel_requested
+             ) VALUES(2,'running','[]','[]','[]',NULL,NULL,NULL,0)",
+            [],
+        )
+        .unwrap();
+        let run = transition_test_run();
+        assert!(apply_workflow_run_transition(
+            &db,
+            &run,
+            "awaiting_approval",
+            Some("node-a"),
+            Some("fingerprint-1"),
+        )
+        .is_err());
+        let status: String = db
+            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(status, "awaiting_approval");
     }
 
     #[test]
