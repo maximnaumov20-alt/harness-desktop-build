@@ -1,0 +1,92 @@
+name: Harness Desktop checks
+
+on:
+  push:
+    branches:
+      - main
+      - feat/local-dual-model-agent
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "tools/windows-workspace-fs/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "README.md"
+      - "BUILD-STATUS.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/checks-2.4.5.yml"
+      - ".github/workflows/auto-release.yml"
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "tools/windows-workspace-fs/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "README.md"
+      - "BUILD-STATUS.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/checks-2.4.5.yml"
+      - ".github/workflows/auto-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-checks-${{ github.head_ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-checks:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Verify frontend-to-Tauri command contracts
+        run: npm run test:contract
+      - name: TypeScript and Vite production build
+        run: npm run build
+      - name: Rust formatting check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - name: Rust compile check
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - name: Rust Clippy lint (all targets, warnings are errors)
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Rust unit and integration tests (all targets)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Build Windows Tauri application
+        run: npm run tauri build
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: success()
+        with:
+          name: Harness-Desktop-Windows-CI
+          path: |
+            src-tauri/target/release/bundle/**
+            src-tauri/target/release/harness-desktop.exe
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,35 @@
+name: Windows NtCreateFile binding probe
+
+on:
+  push:
+    branches:
+      - feat/local-dual-model-agent
+    paths:
+      - "tools/windows-ntcreatefile-binding/**"
+      - ".github/workflows/windows-ntcreatefile-binding.yml"
+  pull_request:
+    paths:
+      - "tools/windows-ntcreatefile-binding/**"
+      - ".github/workflows/windows-ntcreatefile-binding.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  binding-probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Check formatting
+        run: cargo fmt --manifest-path tools/windows-ntcreatefile-binding/Cargo.toml --all -- --check
+      - name: Check exact windows-sys binding
+        run: cargo check --manifest-path tools/windows-ntcreatefile-binding/Cargo.toml --all-targets
+      - name: Run Clippy
+        run: cargo clippy --manifest-path tools/windows-ntcreatefile-binding/Cargo.toml --all-targets -- -D warnings
+      - name: Test x64 structure layout
+        run: cargo test --manifest-path tools/windows-ntcreatefile-binding/Cargo.toml --all-targets

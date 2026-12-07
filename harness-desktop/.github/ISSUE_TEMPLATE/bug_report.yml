@@ -1,0 +1,48 @@
+name: Сообщить об ошибке
+description: Сообщить о воспроизводимой проблеме Harness Desktop
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: "Не публикуйте токены, пароли, приватные ключи, персональные данные или полные диагностические логи с секретами. Уязвимости отправляйте по инструкции SECURITY.md."
+  - type: textarea
+    id: summary
+    attributes:
+      label: Что произошло?
+      description: Кратко опишите проблему.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Как повторить?
+      description: Перечислите шаги без приватных данных.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия Harness Desktop
+      placeholder: "2.4.6"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: ОС и оборудование
+      placeholder: "Windows 11 x64, CPU/GPU, RAM"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Сообщение об ошибке
+      description: Удалите из текста токены, имена пользователей и другие личные данные.
