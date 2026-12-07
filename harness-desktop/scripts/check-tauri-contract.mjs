@@ -108,6 +108,9 @@ requiredUiContracts.push(['approval preview redacts secret-like fields and priva
 requiredUiContracts.push(['approval coordinator has approve, deny and replay regression tests', /coordinator_returns_original_arguments_only_after_approval/.test(gate) && /coordinator_denial_never_returns_action_arguments/.test(gate) && /coordinator_rejects_replayed_or_unknown_decisions/.test(gate)]);
 requiredUiContracts.push(['approval coordinator timeout removes pending action and revokes its capability', /coordinator_timeout_removes_pending_action_and_expires_capability/.test(gate)]);
 requiredUiContracts.push(['approval coordinator wakes the waiting agent when its capability cannot be consumed', /invalidated_capability_releases_waiting_action_with_error/.test(gate) && /approval capability could not be consumed/.test(gate)]);
+requiredUiContracts.push(['Workflow UI polls background execution and stops on terminal or approval states', /get_workflow_run_result/.test(app) && /window\.setInterval\(\(\)=>\{void poll\(\);\},1000\)/.test(app) && /awaiting_approval.*completed.*failed.*cancelled.*interrupted/.test(app)]);
+requiredUiContracts.push(['Workflow UI restores active queued or running task tracking after reload', /list_workflow_runs/.test(app) && /run\.status==='running'\|\|run\.status==='queued'/.test(app) && /setActiveWorkflowRunId\(activeRun\.run_id\)/.test(app)]);
+requiredUiContracts.push(['resuming a queued Workflow keeps the busy state until polling reaches a terminal state', /if\(result\.status==='queued'\|\|result\.status==='running'\)\{setActiveWorkflowRunId\(target\);\}/.test(app) && /catch\(e\)\{setWorkflowStatus\(String\(e\)\);setWorkflowBusy\(false\);\}/.test(app)]);
 
 const failed = requiredUiContracts.filter(([, ok]) => !ok).map(([name]) => name);
 if (failed.length) throw new Error(`Нарушены UI-контракты: ${failed.join(', ')}`);
