@@ -1333,6 +1333,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
