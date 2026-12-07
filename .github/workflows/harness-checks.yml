@@ -48,6 +48,19 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: clippy
 
+      - name: Cache Rust dependencies and build outputs
+        uses: actions/cache@0c45773b623bea8c8e75f6c82b208c3cf94ea4f9 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            harness-desktop/src-tauri/target/
+            harness-desktop/tools/windows-workspace-fs/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('harness-desktop/src-tauri/Cargo.lock', 'harness-desktop/tools/windows-workspace-fs/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
 
