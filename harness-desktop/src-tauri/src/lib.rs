@@ -9,7 +9,9 @@ use sha2::Digest;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::IpAddr;
-use std::path::{Component, Path, PathBuf};
+#[cfg(test)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 /// Launch helper processes without creating a visible Windows console.
