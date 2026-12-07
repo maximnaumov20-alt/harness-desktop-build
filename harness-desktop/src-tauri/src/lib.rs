@@ -5580,17 +5580,6 @@ fn persist_workflow_failure_or_cancellation(
     apply_workflow_failure_or_cancellation(&db, run)
 }
 
-fn persist_workflow_failure_if_running(
-    app: &tauri::AppHandle,
-    run: &StoredWorkflowRun,
-) -> Result<bool, String> {
-    let db = open_memory_db(app)?;
-    let mut run = run.clone();
-    run.error.get_or_insert_with(|| "Неизвестная ошибка workflow".into());
-    apply_workflow_failure_or_cancellation(&db, &mut run)?;
-    Ok(run.status == "failed")
-}
-
 fn apply_workflow_completion_or_cancellation(
     db: &Connection,
     run: &mut StoredWorkflowRun,
@@ -5929,6 +5918,48 @@ mod workflow_tests {
         assert_eq!(status, "cancelled");
         assert!(pending.is_none());
         assert_eq!(cancel_requested, 1);
+    }
+
+    #[test]
+    fn workflow_failure_does_not_overwrite_a_concurrent_cancellation() {
+        let db = completion_test_db(true);
+        let mut run = transition_test_run();
+        run.error = Some("Node execution failed".into());
+
+        apply_workflow_failure_or_cancellation(&db, &mut run).unwrap();
+
+        assert_eq!(run.status, "cancelled");
+        assert!(run.error.is_none());
+        let (status, cancel_requested, error): (String, i64, Option<String>) = db
+            .query_row(
+                "SELECT status,cancel_requested,error FROM workflow_runs WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "cancelled");
+        assert_eq!(cancel_requested, 1);
+        assert!(error.is_none());
+    }
+
+    #[test]
+    fn workflow_failure_is_persisted_when_cancellation_was_not_requested() {
+        let db = completion_test_db(false);
+        let mut run = transition_test_run();
+        run.error = Some("Node execution failed".into());
+
+        apply_workflow_failure_or_cancellation(&db, &mut run).unwrap();
+
+        assert_eq!(run.status, "failed");
+        let (status, error): (String, Option<String>) = db
+            .query_row(
+                "SELECT status,error FROM workflow_runs WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "failed");
+        assert_eq!(error.as_deref(), Some("Node execution failed"));
     }
 
     #[test]
