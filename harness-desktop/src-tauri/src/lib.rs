@@ -5601,7 +5601,8 @@ fn apply_workflow_completion_or_cancellation(
         run.pending_node = None;
         run.pending_node_fingerprint = None;
         run.error = None;
-        run.events.push("Выполнение остановлено по запросу пользователя".into());
+        run.events
+            .push("Выполнение остановлено по запросу пользователя".into());
         return Ok(());
     }
     Err("Состояние Workflow изменилось до фиксации завершения".into())
@@ -5826,7 +5827,7 @@ mod workflow_tests {
             requires_approval: false,
         }
     }
- 
+
     fn completion_test_db(cancel_requested: bool) -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(
@@ -6136,7 +6137,9 @@ mod workflow_tests {
         let db = cancellation_test_db("queued");
         request_workflow_run_cancellation(&db, 1).unwrap();
         let status: String = db
-            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| row.get(0))
+            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(status, "cancelled");
 
