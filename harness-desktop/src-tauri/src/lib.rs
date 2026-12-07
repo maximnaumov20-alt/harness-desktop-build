@@ -6214,7 +6214,9 @@ mod workflow_tests {
         )
         .is_err());
         let status: String = db
-            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| row.get(0))
+            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(status, "awaiting_approval");
     }
