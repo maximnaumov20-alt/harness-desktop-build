@@ -6244,6 +6244,37 @@ mod workflow_tests {
     }
 
     #[test]
+    fn workflow_resume_can_queue_while_another_run_is_active() {
+        let db = transition_test_db();
+        db.execute(
+            "INSERT INTO workflow_runs(
+                id,status,results_json,events_json,approved_nodes,pending_node,
+                pending_node_fingerprint,error,cancel_requested
+             ) VALUES(2,'running','[]','[]','[]',NULL,NULL,NULL,0)",
+            [],
+        )
+        .unwrap();
+        let mut run = transition_test_run();
+        run.status = "queued".into();
+        run.pending_node = None;
+        run.pending_node_fingerprint = None;
+        apply_workflow_run_transition(
+            &db,
+            &run,
+            "awaiting_approval",
+            Some("node-a"),
+            Some("fingerprint-1"),
+        )
+        .unwrap();
+        let status: String = db
+            .query_row("SELECT status FROM workflow_runs WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(status, "queued");
+    }
+
+    #[test]
     fn workflow_approval_transition_rejects_stale_fingerprint() {
         let db = transition_test_db();
         let run = transition_test_run();
