@@ -5527,7 +5527,7 @@ async fn resume_workflow_run(
         }
         run.events
             .push(format!("Пользователь подтвердил запуск узла '{pending}'"));
-        run.status = "running".into();
+        run.status = "queued".into();
         run.cancel_requested = false;
         run.pending_node = None;
         run.pending_node_fingerprint = None;
@@ -5539,7 +5539,18 @@ async fn resume_workflow_run(
             Some(&pending),
             Some(&approved_fingerprint),
         )?;
-        return execute_workflow_run(app, run_id).await;
+        dispatch_next_queued_workflow(&app)?;
+        let updated = load_workflow_run(&app, run_id)?;
+        let workflow_name = {
+            let db = open_memory_db(&app)?;
+            db.query_row(
+                "SELECT name FROM workflows WHERE id=?1",
+                [updated.workflow_id],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| format!("Workflow не найден: {error}"))?
+        };
+        return workflow_result(&updated, workflow_name, None);
     } else if run.status != "interrupted" {
         return Err(format!(
             "Нельзя продолжить запуск со статусом {}",
@@ -5549,7 +5560,7 @@ async fn resume_workflow_run(
     let expected_status = run.status.clone();
     let expected_pending_node = run.pending_node.clone();
     let expected_fingerprint = run.pending_node_fingerprint.clone();
-    run.status = "running".into();
+    run.status = "queued".into();
     run.cancel_requested = false;
     run.pending_node = None;
     run.pending_node_fingerprint = None;
@@ -5561,7 +5572,18 @@ async fn resume_workflow_run(
         expected_pending_node.as_deref(),
         expected_fingerprint.as_deref(),
     )?;
-    execute_workflow_run(app, run_id).await
+    dispatch_next_queued_workflow(&app)?;
+    let updated = load_workflow_run(&app, run_id)?;
+    let workflow_name = {
+        let db = open_memory_db(&app)?;
+        db.query_row(
+            "SELECT name FROM workflows WHERE id=?1",
+            [updated.workflow_id],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|error| format!("Workflow не найден: {error}"))?
+    };
+    workflow_result(&updated, workflow_name, None)
 }
 
 fn apply_workflow_failure_or_cancellation(
