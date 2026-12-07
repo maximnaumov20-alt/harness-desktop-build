@@ -562,12 +562,9 @@ impl ApprovalCoordinator {
             if pending.len() >= 128 {
                 return Err("approval queue is full");
             }
-            token = self.ledger.issue_random(
-                session_id.clone(),
-                tool_name.clone(),
-                &arguments,
-                ttl,
-            )?;
+            token =
+                self.ledger
+                    .issue_random(session_id.clone(), tool_name.clone(), &arguments, ttl)?;
             pending.insert(
                 token.clone(),
                 PendingAction {
