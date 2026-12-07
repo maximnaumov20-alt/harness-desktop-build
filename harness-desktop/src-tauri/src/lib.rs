@@ -6373,9 +6373,20 @@ mod workflow_tests {
         )
         .unwrap();
 
+        // The global execution budget is one active run. Complete each claimed
+        // run before asking the dispatcher for the next priority/FIFO candidate.
         assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(2));
+        db.execute("UPDATE workflow_runs SET status='completed' WHERE id=2", [])
+            .unwrap();
+
         assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(3));
+        db.execute("UPDATE workflow_runs SET status='completed' WHERE id=3", [])
+            .unwrap();
+
         assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(1));
+        db.execute("UPDATE workflow_runs SET status='completed' WHERE id=1", [])
+            .unwrap();
+
         assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), None);
 
         let states: Vec<(i64, String)> = db
@@ -6388,9 +6399,9 @@ mod workflow_tests {
         assert_eq!(
             states,
             vec![
-                (1, "running".into()),
-                (2, "running".into()),
-                (3, "running".into()),
+                (1, "completed".into()),
+                (2, "completed".into()),
+                (3, "completed".into()),
                 (4, "cancelled".into())
             ]
         );
@@ -8687,8 +8698,8 @@ mod workspace_path_unicode_tests {
     #[test]
     fn rejects_control_characters_and_additional_reserved_device_names() {
         for path in [
-            "bad\\u{0000}name.txt",
-            "bad\\u{0007}name.txt",
+            "bad\0name.txt",
+            "bad\x07name.txt",
             "COM².txt",
             "LPT³.log",
             "CONOUT$.txt",
