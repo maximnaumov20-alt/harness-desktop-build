@@ -1,0 +1,53 @@
+name: Rust formatting and lock synchronization
+
+on:
+  push:
+    branches:
+      - import/harness-desktop-source
+    paths:
+      - "harness-desktop/src-tauri/Cargo.toml"
+      - "harness-desktop/src-tauri/Cargo.lock"
+      - "harness-desktop/src-tauri/src/**/*.rs"
+      - "harness-desktop/tools/windows-workspace-fs/**/*.rs"
+      - ".github/workflows/rust-maintenance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: harness-rust-maintenance-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  format-and-lock:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout working branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: true
+      - name: Install stable Rust formatter
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt
+      - name: Resolve dependencies and synchronize Cargo.lock
+        run: cargo metadata --manifest-path harness-desktop/src-tauri/Cargo.toml --format-version 1 > /dev/null
+      - name: Format Rust sources
+        run: |
+          cargo fmt --manifest-path harness-desktop/src-tauri/Cargo.toml --all
+          cargo fmt --manifest-path harness-desktop/tools/windows-workspace-fs/Cargo.toml --all
+      - name: Commit generated changes
+        shell: bash
+        run: |
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add harness-desktop/src-tauri/Cargo.lock harness-desktop/src-tauri/src harness-desktop/tools/windows-workspace-fs
+            git commit -m "Синхронизировать Cargo.lock и форматирование Rust"
+            git push origin HEAD
+          else
+            echo "Cargo.lock and Rust sources are already synchronized."
+          fi
