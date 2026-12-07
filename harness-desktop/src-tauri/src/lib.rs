@@ -5713,13 +5713,27 @@ fn start_workflow(
     Ok(run_id)
 }
 
+const MAX_ACTIVE_WORKFLOW_RUNS: i64 = 1;
+
 fn claim_next_queued_workflow(db: &mut Connection) -> Result<Option<i64>, String> {
-    // IMMEDIATE serializes queue claims before selecting a candidate. Without
-    // it, concurrent dispatchers can both select the same row and the loser
-    // returns None even when another queued run is ready.
+    // IMMEDIATE serializes queue claims before selecting a candidate. The
+    // active-run check is in the same transaction so two dispatchers cannot
+    // exceed the resource budget concurrently.
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("Не удалось начать транзакцию очереди Workflow: {e}"))?;
+    let active_runs: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM workflow_runs WHERE status='running'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Не удалось проверить активные Workflow: {e}"))?;
+    if active_runs >= MAX_ACTIVE_WORKFLOW_RUNS {
+        tx.commit()
+            .map_err(|e| format!("Не удалось завершить транзакцию очереди Workflow: {e}"))?;
+        return Ok(None);
+    }
     let candidate: Option<i64> = tx
         .query_row(
             "SELECT id FROM workflow_runs WHERE status='queued'
@@ -6208,6 +6222,38 @@ mod workflow_tests {
         assert_eq!(workflow_id, 7);
         assert_eq!(status, "running");
         assert_eq!(medical, 0);
+    }
+
+    #[test]
+    fn queue_claim_respects_global_active_run_limit() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (
+                id INTEGER PRIMARY KEY,
+                status TEXT NOT NULL,
+                priority INTEGER NOT NULL,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+             );
+             INSERT INTO workflow_runs(id,status,priority) VALUES
+                (1,'running',0),(2,'queued',10);",
+        )
+        .unwrap();
+
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), None);
+
+        db.execute("UPDATE workflow_runs SET status='completed' WHERE id=1", [])
+            .unwrap();
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(2));
+
+        let active_runs: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM workflow_runs WHERE status='running'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_runs, MAX_ACTIVE_WORKFLOW_RUNS);
     }
 
     #[test]
