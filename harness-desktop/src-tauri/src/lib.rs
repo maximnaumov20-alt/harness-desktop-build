@@ -891,9 +891,9 @@ mod mcp_binding_tests {
 #[cfg(test)]
 mod retry_route_tests {
     use super::{
-        agent_tool_allowed, legacy_retry_fallback_allowed, medical_route_allowed, parse_tool_arguments,
-        retry_route_allowed, route_role_allowed, team_mode_supports_task, tool_execution_allowed,
-        tool_requires_explicit_approval,
+        agent_tool_allowed, legacy_retry_fallback_allowed, medical_route_allowed,
+        parse_tool_arguments, retry_route_allowed, route_role_allowed, team_mode_supports_task,
+        tool_execution_allowed, tool_requires_explicit_approval,
     };
 
     #[test]
@@ -5578,9 +5578,9 @@ fn apply_workflow_completion_or_cancellation(
             .iter()
             .cloned()
             .chain(std::iter::once(
-                "Выполнение остановлено по запросу пользователя".to_string()
+                "Выполнение остановлено по запросу пользователя".to_string(),
             ))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>(),
     )
     .map_err(|e| e.to_string())?;
     let cancelled = db
