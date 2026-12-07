@@ -5,7 +5,7 @@
 //! requires application-wide connection quiescence and a separately reviewed recovery protocol.
 
 use crate::secure_storage::{open_encrypted_connection, SecretKey};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use std::ffi::{c_char, c_void};
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
