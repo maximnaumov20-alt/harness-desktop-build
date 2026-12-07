@@ -22,6 +22,11 @@ impl SecretKey {
     }
 }
 
+    pub(crate) fn as_bytes(&self) -> &[u8; KEY_LEN] {
+        &self.0
+    }
+}
+
 /// Stores only a DPAPI-protected SQLCipher key in the user's app-data directory.
 pub struct DpapiKeyStore {
     path: PathBuf,
