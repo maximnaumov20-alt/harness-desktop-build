@@ -6756,19 +6756,17 @@ fn is_windows_reserved_component(component: &str) -> bool {
 #[cfg(test)]
 fn validate_relative(relative: &str) -> Result<(), String> {
     let path = Path::new(relative);
-    let invalid_component = relative
-        .split(['/', '\\'])
-        .any(|component| {
-            component.is_empty()
-                || component == "."
-                || component == ".."
-                || component.ends_with(' ')
-                || component.ends_with('.')
-                || component.chars().any(|ch| {
-                    ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*')
-                })
-                || is_windows_reserved_component(component)
-        });
+    let invalid_component = relative.split(['/', '\\']).any(|component| {
+        component.is_empty()
+            || component == "."
+            || component == ".."
+            || component.ends_with(' ')
+            || component.ends_with('.')
+            || component
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+            || is_windows_reserved_component(component)
+    });
 
     if relative.trim().is_empty()
         || relative.starts_with('/')
