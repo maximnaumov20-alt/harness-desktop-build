@@ -5385,9 +5385,8 @@ async fn execute_workflow_run(
             // Сначала сохраняем все успешные результаты параллельного пакета, затем фиксируем ошибку.
             persist_workflow_run(&app, &run)?;
             if let Some(error) = batch_error {
-                run.status = "failed".into();
                 run.error = Some(error);
-                persist_workflow_run(&app, &run)?;
+                persist_workflow_failure_or_cancellation(&app, &mut run)?;
                 return workflow_result(&run, workflow.name, None);
             }
         }
@@ -5525,15 +5524,14 @@ async fn resume_workflow_run(
     execute_workflow_run(app, run_id).await
 }
 
-fn persist_workflow_failure_if_running(
-    app: &tauri::AppHandle,
-    run: &StoredWorkflowRun,
-) -> Result<bool, String> {
-    let db = open_memory_db(app)?;
+fn apply_workflow_failure_or_cancellation(
+    db: &Connection,
+    run: &mut StoredWorkflowRun,
+) -> Result<(), String> {
     let results = serde_json::to_string(&run.results).map_err(|e| e.to_string())?;
-    let events = serde_json::to_string(&run.events).map_err(|e| e.to_string())?;
     let approved_nodes = serde_json::to_string(&run.approved_nodes).map_err(|e| e.to_string())?;
-    let changed = db
+    let events = serde_json::to_string(&run.events).map_err(|e| e.to_string())?;
+    let failed = db
         .execute(
             "UPDATE workflow_runs
              SET status='failed',results_json=?1,events_json=?2,approved_nodes=?3,
@@ -5543,7 +5541,54 @@ fn persist_workflow_failure_if_running(
             params![results, events, approved_nodes, run.error, run.run_id],
         )
         .map_err(|e| format!("Не удалось сохранить ошибку workflow: {e}"))?;
-    Ok(changed == 1)
+    if failed == 1 {
+        run.status = "failed".into();
+        run.pending_node = None;
+        run.pending_node_fingerprint = None;
+        return Ok(());
+    }
+
+    run.events
+        .push("Выполнение остановлено по запросу пользователя".into());
+    let events = serde_json::to_string(&run.events).map_err(|e| e.to_string())?;
+    let cancelled = db
+        .execute(
+            "UPDATE workflow_runs
+             SET status='cancelled',results_json=?1,events_json=?2,approved_nodes=?3,
+                 pending_node=NULL,pending_node_fingerprint=NULL,error=NULL,
+                 updated_at=CURRENT_TIMESTAMP
+             WHERE id=?4 AND status='running' AND cancel_requested=1",
+            params![results, events, approved_nodes, run.run_id],
+        )
+        .map_err(|e| format!("Не удалось зафиксировать отмену Workflow после ошибки: {e}"))?;
+    if cancelled == 1 {
+        run.status = "cancelled".into();
+        run.cancel_requested = true;
+        run.pending_node = None;
+        run.pending_node_fingerprint = None;
+        run.error = None;
+        return Ok(());
+    }
+    Err("Состояние Workflow изменилось до фиксации ошибки или отмены".into())
+}
+
+fn persist_workflow_failure_or_cancellation(
+    app: &tauri::AppHandle,
+    run: &mut StoredWorkflowRun,
+) -> Result<(), String> {
+    let db = open_memory_db(app)?;
+    apply_workflow_failure_or_cancellation(&db, run)
+}
+
+fn persist_workflow_failure_if_running(
+    app: &tauri::AppHandle,
+    run: &StoredWorkflowRun,
+) -> Result<bool, String> {
+    let db = open_memory_db(app)?;
+    let mut run = run.clone();
+    run.error.get_or_insert_with(|| "Неизвестная ошибка workflow".into());
+    apply_workflow_failure_or_cancellation(&db, &mut run)?;
+    Ok(run.status == "failed")
 }
 
 fn apply_workflow_completion_or_cancellation(
@@ -5621,7 +5666,7 @@ fn spawn_workflow_run(app: tauri::AppHandle, run_id: i64) {
                 run.error = Some(error.clone());
                 run.events
                     .push(format!("Критическая ошибка workflow: {error}"));
-                let _ = persist_workflow_failure_if_running(&app, &run);
+                let _ = persist_workflow_failure_or_cancellation(&app, &mut run);
             }
         }
     });
