@@ -891,7 +891,7 @@ mod mcp_binding_tests {
 #[cfg(test)]
 mod retry_route_tests {
     use super::{
-        legacy_retry_fallback_allowed, medical_route_allowed, parse_tool_arguments,
+        agent_tool_allowed, legacy_retry_fallback_allowed, medical_route_allowed, parse_tool_arguments,
         retry_route_allowed, route_role_allowed, team_mode_supports_task, tool_execution_allowed,
         tool_requires_explicit_approval,
     };
@@ -3598,6 +3598,7 @@ async fn list_models(base_url: String) -> Result<Vec<String>, String> {
         .unwrap_or_default())
 }
 
+#[cfg(test)]
 fn workspace_entry_label(entry: &std::fs::DirEntry) -> std::io::Result<String> {
     let name = entry.file_name().to_string_lossy().to_string();
     let file_type = entry.file_type()?;
@@ -5572,19 +5573,16 @@ fn apply_workflow_completion_or_cancellation(
         return Ok(());
     }
 
-    let events = format!(
-        "{}",
-        serde_json::to_string(
-            &run.events
-                .iter()
-                .cloned()
-                .chain(std::iter::once(
-                    "Выполнение остановлено по запросу пользователя".to_string()
-                ))
-                .collect::<Vec<_>>()
-        )
-        .map_err(|e| e.to_string())?
-    );
+    let events = serde_json::to_string(
+        &run.events
+            .iter()
+            .cloned()
+            .chain(std::iter::once(
+                "Выполнение остановлено по запросу пользователя".to_string()
+            ))
+            .collect::<Vec<_>>()
+    )
+    .map_err(|e| e.to_string())?;
     let cancelled = db
         .execute(
             "UPDATE workflow_runs
@@ -6711,12 +6709,13 @@ fn delete_memory(app: tauri::AppHandle, id: i64) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 fn is_windows_reserved_component(component: &str) -> bool {
     let base = component
         .split('.')
         .next()
         .unwrap_or_default()
-        .trim_end_matches(|ch| ch == ' ' || ch == '.')
+        .trim_end_matches([' ', '.'])
         .to_ascii_uppercase();
 
     matches!(
@@ -6754,10 +6753,11 @@ fn is_windows_reserved_component(component: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 fn validate_relative(relative: &str) -> Result<(), String> {
     let path = Path::new(relative);
     let invalid_component = relative
-        .split(|ch| ch == '/' || ch == '\\')
+        .split(['/', '\\'])
         .any(|component| {
             component.is_empty()
                 || component == "."
@@ -6836,7 +6836,7 @@ fn execute_tool(name: &str, args: &Value, workspace: &str) -> String {
             #[cfg(windows)]
             {
                 match harness_windows_workspace_fs::WorkspaceFs::new(Path::new(workspace))
-                    .and_then(|fs| fs.list(rel).map_err(Into::into))
+                    .and_then(|fs| fs.list(rel))
                 {
                     Ok(entries) => {
                         let mut names = entries
@@ -6865,7 +6865,7 @@ fn execute_tool(name: &str, args: &Value, workspace: &str) -> String {
             #[cfg(windows)]
             {
                 match harness_windows_workspace_fs::WorkspaceFs::new(Path::new(workspace))
-                    .and_then(|fs| fs.read_text(rel).map_err(Into::into))
+                    .and_then(|fs| fs.read_text(rel))
                 {
                     Ok(content) => content,
                     Err(error) => format!("Ошибка безопасного чтения файла: {error:?}"),
@@ -6883,7 +6883,7 @@ fn execute_tool(name: &str, args: &Value, workspace: &str) -> String {
             #[cfg(windows)]
             {
                 match harness_windows_workspace_fs::WorkspaceFs::new(Path::new(workspace))
-                    .and_then(|fs| fs.create_text(rel, content).map_err(Into::into))
+                    .and_then(|fs| fs.create_text(rel, content))
                 {
                     Ok(()) => format!("Файл создан: {rel}"),
                     Err(error) => format!("ОШИБКА: файл не создан: {error:?}"),
