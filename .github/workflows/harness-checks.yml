@@ -60,6 +60,21 @@ jobs:
       - name: Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
+      - name: Diagnose Cargo.lock drift
+        shell: pwsh
+        run: |
+          $lockPath = "src-tauri/Cargo.lock"
+          $backupPath = Join-Path $env:RUNNER_TEMP "Cargo.lock.before"
+          Copy-Item $lockPath $backupPath
+          try {
+            cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git diff --no-ext-diff -- $lockPath
+          }
+          finally {
+            Copy-Item $backupPath $lockPath -Force
+          }
+
       - name: Rust compile check
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
