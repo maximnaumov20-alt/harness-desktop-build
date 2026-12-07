@@ -5078,14 +5078,44 @@ fn load_workflow_run(app: &tauri::AppHandle, run_id: i64) -> Result<StoredWorkfl
     ).map_err(|e| format!("Не удалось загрузить запуск workflow: {e}"))
 }
 
-fn persist_workflow_run(app: &tauri::AppHandle, run: &StoredWorkflowRun) -> Result<(), String> {
-    let db = open_memory_db(app)?;
+fn apply_persist_workflow_run(db: &Connection, run: &StoredWorkflowRun) -> Result<(), String> {
     let results = serde_json::to_string(&run.results).map_err(|e| e.to_string())?;
     let events = serde_json::to_string(&run.events).map_err(|e| e.to_string())?;
     let approved_nodes = serde_json::to_string(&run.approved_nodes).map_err(|e| e.to_string())?;
-    db.execute("UPDATE workflow_runs SET status=?1,results_json=?2,events_json=?3,approved_nodes=?4,pending_node=?5,pending_node_fingerprint=?6,error=?7,updated_at=CURRENT_TIMESTAMP WHERE id=?8",
-        params![run.status, results, events, approved_nodes, run.pending_node, run.pending_node_fingerprint, run.error, run.run_id]).map_err(|e| format!("Не удалось сохранить состояние workflow: {e}"))?;
+    let changed = db
+        .execute(
+            "UPDATE workflow_runs
+             SET status=?1,results_json=?2,events_json=?3,approved_nodes=?4,
+                 pending_node=?5,pending_node_fingerprint=?6,error=?7,
+                 updated_at=CURRENT_TIMESTAMP
+             WHERE id=?8 AND (
+                 (cancel_requested=0 AND status IN ('running','awaiting_approval','queued') AND ?1!='cancelled')
+                 OR (status='running' AND cancel_requested=1 AND ?1='cancelled')
+             )",
+            params![
+                run.status,
+                results,
+                events,
+                approved_nodes,
+                run.pending_node,
+                run.pending_node_fingerprint,
+                run.error,
+                run.run_id
+            ],
+        )
+        .map_err(|e| format!("Не удалось сохранить состояние workflow: {e}"))?;
+    if changed != 1 {
+        return Err(
+            "Состояние Workflow изменилось или выполнение отменено; устаревшая запись отклонена."
+                .into(),
+        );
+    }
     Ok(())
+}
+
+fn persist_workflow_run(app: &tauri::AppHandle, run: &StoredWorkflowRun) -> Result<(), String> {
+    let db = open_memory_db(app)?;
+    apply_persist_workflow_run(&db, run)
 }
 
 fn apply_workflow_run_transition(
@@ -5880,6 +5910,47 @@ mod workflow_tests {
         )
         .unwrap();
         db
+    }
+
+    #[test]
+    fn stale_workflow_persistence_cannot_overwrite_a_concurrent_cancellation() {
+        let db = completion_test_db(true);
+        let mut run = transition_test_run();
+        run.status = "running".into();
+        run.events.push("late worker update".into());
+
+        assert!(apply_persist_workflow_run(&db, &run).is_err());
+
+        let (status, events): (String, String) = db
+            .query_row(
+                "SELECT status,events_json FROM workflow_runs WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "running");
+        assert_eq!(events, "[]");
+    }
+
+    #[test]
+    fn workflow_cancellation_persistence_requires_a_running_cancelled_run() {
+        let db = completion_test_db(true);
+        let mut run = transition_test_run();
+        run.status = "cancelled".into();
+        run.cancel_requested = true;
+        run.events.push("cancelled".into());
+
+        apply_persist_workflow_run(&db, &run).unwrap();
+
+        let (status, events): (String, String) = db
+            .query_row(
+                "SELECT status,events_json FROM workflow_runs WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "cancelled");
+        assert!(events.contains("cancelled"));
     }
 
     #[test]
