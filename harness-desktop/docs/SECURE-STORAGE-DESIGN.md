@@ -221,3 +221,34 @@ Cargo feature изменён на `bundled-sqlcipher-vendored-openssl`; доба
 - Microsoft DPAPI: по умолчанию blob привязан к пользователю и компьютеру; machine-wide режим не включается.
 
 Проверки после добавления прототипа ожидают завершения полного Windows CI. Успешный Rustfmt и обновление Cargo.lock сами по себе не подтверждают успешную компиляцию или выполнение интеграционных тестов.
+
+## Статус прототипа после Windows CI
+
+Дата проверки: 2026-12-07. Изолированный прототип реализован в
+`src-tauri/src/secure_storage.rs`; это уже не только проектное предложение.
+
+Подтверждено успешным GitHub Actions run
+[47854644122](https://github.com/maximnaumov20-alt/harness-desktop-build/actions/runs/47854644122)
+на Windows hosted runner:
+
+- frontend contract checks и TypeScript/Vite production build;
+- Rust formatting, compile check и Clippy;
+- все Rust tests, включая тесты DPAPI key persistence и SQLCipher file reopen/wrong-key rejection;
+- WorkspaceFs formatting, compile check, Clippy и tests.
+
+Успешный CI подтверждает сборку и прохождение автоматических тестов на hosted Windows runner.
+Он не заменяет ручную проверку на Windows 11 desktop и не доказывает готовность
+производственного шифрования.
+
+### Текущее фактическое состояние
+
+- DPAPI хранит защищённый пользовательским контекстом ключ; открытый ключ не записывается в файл.
+- SQLCipher key устанавливается через узкий вызов `sqlite3_key_v2` до первого SQL-запроса.
+- Тесты проверяют повторное открытие тем же ключом, отказ с неверным ключом и отсутствие стандартного SQLite file header.
+- Модуль пока не подключён к `open_memory_db`; production SQLite остаётся plaintext.
+- Мигратор plaintext → SQLCipher, WAL/SHM coordination, backup/rollback и восстановление после прерывания ещё не реализованы.
+- До завершения мигратора и fail-closed интеграции нельзя объявлять защищённое хранилище готовым или включать его в production startup.
+
+Следующий крупный этап: спроектировать и реализовать миграцию существующей базы как
+отдельную проверяемую транзакционную операцию, покрыть сбои на каждом шаге и только
+после этого подключать единый encrypted connection factory к production-коду.
