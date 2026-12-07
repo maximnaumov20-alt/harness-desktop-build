@@ -5713,20 +5713,52 @@ fn start_workflow(
     Ok(run_id)
 }
 
-#[tauri::command]
-fn start_next_queued_workflow(app: tauri::AppHandle) -> Result<Option<i64>, String> {
-    let db = open_memory_db(&app)?;
-    let candidate: Option<i64> = db.query_row("SELECT id FROM workflow_runs WHERE status='queued' ORDER BY priority DESC, id ASC LIMIT 1", [], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+fn claim_next_queued_workflow(db: &mut Connection) -> Result<Option<i64>, String> {
+    // IMMEDIATE serializes queue claims before selecting a candidate. Without
+    // it, concurrent dispatchers can both select the same row and the loser
+    // returns None even when another queued run is ready.
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format!("Не удалось начать транзакцию очереди Workflow: {e}"))?;
+    let candidate: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM workflow_runs WHERE status='queued'
+             ORDER BY priority DESC, id ASC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Не удалось выбрать задачу из очереди Workflow: {e}"))?;
     let Some(run_id) = candidate else {
+        tx.commit()
+            .map_err(|e| format!("Не удалось завершить транзакцию очереди Workflow: {e}"))?;
         return Ok(None);
     };
-    let changed = db.execute("UPDATE workflow_runs SET status='running',cancel_requested=0,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND status='queued'", [run_id]).map_err(|e| e.to_string())?;
-    drop(db);
-    if changed == 0 {
-        return Ok(None);
+    let changed = tx
+        .execute(
+            "UPDATE workflow_runs
+             SET status='running',cancel_requested=0,updated_at=CURRENT_TIMESTAMP
+             WHERE id=?1 AND status='queued'",
+            [run_id],
+        )
+        .map_err(|e| format!("Не удалось захватить задачу Workflow: {e}"))?;
+    if changed != 1 {
+        return Err("Задача Workflow изменила состояние во время захвата очереди".into());
     }
-    spawn_workflow_run(app, run_id);
+    tx.commit()
+        .map_err(|e| format!("Не удалось подтвердить захват задачи Workflow: {e}"))?;
     Ok(Some(run_id))
+}
+
+#[tauri::command]
+fn start_next_queued_workflow(app: tauri::AppHandle) -> Result<Option<i64>, String> {
+    let mut db = open_memory_db(&app)?;
+    let claimed = claim_next_queued_workflow(&mut db)?;
+    drop(db);
+    if let Some(run_id) = claimed {
+        spawn_workflow_run(app, run_id);
+    }
+    Ok(claimed)
 }
 
 #[tauri::command]
@@ -6176,6 +6208,45 @@ mod workflow_tests {
         assert_eq!(workflow_id, 7);
         assert_eq!(status, "running");
         assert_eq!(medical, 0);
+    }
+
+    #[test]
+    fn queue_claim_is_atomic_and_respects_priority_then_fifo() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE workflow_runs (
+                id INTEGER PRIMARY KEY,
+                status TEXT NOT NULL,
+                priority INTEGER NOT NULL,
+                cancel_requested INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+             );
+             INSERT INTO workflow_runs(id,status,priority) VALUES
+                (1,'queued',2),(2,'queued',5),(3,'queued',5),(4,'cancelled',10);",
+        )
+        .unwrap();
+
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(2));
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(3));
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), Some(1));
+        assert_eq!(claim_next_queued_workflow(&mut db).unwrap(), None);
+
+        let states: Vec<(i64, String)> = db
+            .prepare("SELECT id,status FROM workflow_runs ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            states,
+            vec![
+                (1, "running".into()),
+                (2, "running".into()),
+                (3, "running".into()),
+                (4, "cancelled".into())
+            ]
+        );
     }
 
     #[test]
