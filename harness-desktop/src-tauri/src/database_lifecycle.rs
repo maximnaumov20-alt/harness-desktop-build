@@ -17,7 +17,9 @@ pub enum LifecycleError {
 impl fmt::Display for LifecycleError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TimedOut => formatter.write_str("истекло время ожидания блокировки жизненного цикла БД"),
+            Self::TimedOut => {
+                formatter.write_str("истекло время ожидания блокировки жизненного цикла БД")
+            }
             Self::Poisoned => formatter.write_str("блокировка жизненного цикла БД повреждена"),
         }
     }
@@ -58,12 +60,13 @@ impl LifecycleCoordinator {
     }
 
     /// Admit a connection and keep its lease until the connection is dropped.
-    pub fn acquire_connection(
-        &self,
-        timeout: Duration,
-    ) -> Result<ConnectionLease, LifecycleError> {
+    pub fn acquire_connection(&self, timeout: Duration) -> Result<ConnectionLease, LifecycleError> {
         let deadline = Instant::now() + timeout;
-        let mut state = self.inner.state.lock().map_err(|_| LifecycleError::Poisoned)?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| LifecycleError::Poisoned)?;
 
         while state.migration_active {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -92,12 +95,13 @@ impl LifecycleCoordinator {
     }
 
     /// Stop admitting connections, then wait until all current leases drain.
-    pub fn begin_migration(
-        &self,
-        timeout: Duration,
-    ) -> Result<MigrationLease, LifecycleError> {
+    pub fn begin_migration(&self, timeout: Duration) -> Result<MigrationLease, LifecycleError> {
         let deadline = Instant::now() + timeout;
-        let mut state = self.inner.state.lock().map_err(|_| LifecycleError::Poisoned)?;
+        let mut state = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| LifecycleError::Poisoned)?;
 
         while state.migration_active {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -231,7 +235,9 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "migration gate was never closed");
         }
-        assert!(migration_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        assert!(migration_rx
+            .recv_timeout(Duration::from_millis(30))
+            .is_err());
 
         drop(connection);
         migration_rx.recv_timeout(WAIT).unwrap();

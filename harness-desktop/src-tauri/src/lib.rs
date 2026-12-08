@@ -1,7 +1,7 @@
 pub mod agent;
-pub mod database_lifecycle;
 #[cfg(windows)]
 pub mod database_file_lock;
+pub mod database_lifecycle;
 pub mod permission_gate;
 #[cfg(windows)]
 pub mod secure_storage;
@@ -374,7 +374,9 @@ impl std::ops::DerefMut for ManagedConnection {
 fn open_memory_db(app: &tauri::AppHandle) -> Result<ManagedConnection, String> {
     let lifecycle_lease = database_lifecycle::global()
         .acquire_connection(std::time::Duration::from_secs(10))
-        .map_err(|error| format!("Не удалось получить разрешение на подключение к базе памяти: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось получить разрешение на подключение к базе памяти: {error}")
+        })?;
     let mut dir = app
         .path()
         .app_data_dir()

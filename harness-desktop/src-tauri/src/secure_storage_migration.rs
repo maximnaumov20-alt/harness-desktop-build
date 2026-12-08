@@ -295,7 +295,9 @@ pub fn prepare_encrypted_migration(
     // to drop before taking the cross-process exclusive lock.
     let _lifecycle_lease = crate::database_lifecycle::global()
         .begin_migration(lock_timeout)
-        .map_err(|error| format!("Не удалось остановить подключения к базе перед миграцией: {error}"))?;
+        .map_err(|error| {
+            format!("Не удалось остановить подключения к базе перед миграцией: {error}")
+        })?;
 
     let _exclusive_lock =
         DatabaseFileLock::acquire_timeout(lock_path, LockMode::Exclusive, lock_timeout).map_err(
