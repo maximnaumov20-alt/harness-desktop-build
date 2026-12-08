@@ -1,0 +1,161 @@
+//! Windows cross-process coordination primitive for the local SQLite database.
+//!
+//! This module is deliberately not wired into `open_memory_db` yet. Production use
+//! requires converting every connection path to retain this guard for its full
+//! connection lifetime, then adding WAL checkpoint and recovery coordination.
+
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::Path;
+use std::os::windows::io::AsRawHandle;
+
+use windows_sys::Win32::Storage::FileSystem::{
+    LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+};
+use windows_sys::Win32::System::IO::OVERLAPPED;
+use windows_sys::Win32::Foundation::HANDLE;
+
+const LOCK_RANGE_LOW: u32 = u32::MAX;
+const LOCK_RANGE_HIGH: u32 = u32::MAX;
+
+/// Access requested for the database coordination file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockMode {
+    /// Allows multiple cooperating application connections.
+    Shared,
+    /// Excludes every cooperating connection while migration is prepared.
+    Exclusive,
+}
+
+/// Owns the lock-file handle and releases its byte-range lock on drop.
+///
+/// The lock file is persistent by design. Never delete or replace it while the
+/// application may be running: doing so would allow different processes to lock
+/// different file objects under the same path.
+pub struct DatabaseFileLock {
+    file: File,
+    overlapped: OVERLAPPED,
+}
+
+impl DatabaseFileLock {
+    /// Opens (or creates) a persistent lock file and waits for the requested lock.
+    pub fn acquire(path: impl AsRef<Path>, mode: LockMode) -> io::Result<Self> {
+        Self::acquire_inner(path.as_ref(), mode, false)
+    }
+
+    /// Attempts to acquire the requested lock without waiting.
+    pub fn try_acquire(path: impl AsRef<Path>, mode: LockMode) -> io::Result<Self> {
+        Self::acquire_inner(path.as_ref(), mode, true)
+    }
+
+    fn acquire_inner(path: &Path, mode: LockMode, nonblocking: bool) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(path)?;
+
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        let mut flags = 0;
+        if mode == LockMode::Exclusive {
+            flags |= LOCKFILE_EXCLUSIVE_LOCK;
+        }
+        if nonblocking {
+            flags |= LOCKFILE_FAIL_IMMEDIATELY;
+        }
+
+        // SAFETY: the file handle remains owned by this guard; OVERLAPPED is
+        // initialized and retained until UnlockFileEx. The synchronous file
+        // handle makes the blocking form wait for the byte-range lock.
+        let acquired = unsafe {
+            LockFileEx(
+                file.as_raw_handle() as HANDLE,
+                flags,
+                0,
+                LOCK_RANGE_LOW,
+                LOCK_RANGE_HIGH,
+                &mut overlapped,
+            )
+        };
+        if acquired == 0 {
+            return Err(io::Error::last_os_error());
+        }
+
+        Ok(Self { file, overlapped })
+    }
+}
+
+impl Drop for DatabaseFileLock {
+    fn drop(&mut self) {
+        // SAFETY: this guard owns the handle and the exact OVERLAPPED range
+        // used by LockFileEx. Closing the handle also releases the lock if this
+        // best-effort explicit unlock fails.
+        unsafe {
+            let _ = UnlockFileEx(
+                self.file.as_raw_handle() as HANDLE,
+                0,
+                LOCK_RANGE_LOW,
+                LOCK_RANGE_HIGH,
+                &mut self.overlapped,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DatabaseFileLock, LockMode};
+    use std::io;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn multiple_shared_locks_can_coexist() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let first = DatabaseFileLock::acquire(&path, LockMode::Shared).unwrap();
+        let second = DatabaseFileLock::try_acquire(&path, LockMode::Shared).unwrap();
+        assert!(DatabaseFileLock::try_acquire(&path, LockMode::Exclusive).is_err());
+        drop((first, second));
+        assert!(DatabaseFileLock::try_acquire(&path, LockMode::Exclusive).is_ok());
+    }
+
+    #[test]
+    fn exclusive_lock_blocks_shared_and_is_released_on_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
+        let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
+        assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock
+            || error.raw_os_error().is_some()));
+        drop(exclusive);
+        assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
+    }
+
+    #[test]
+    fn blocking_acquire_waits_until_exclusive_lock_is_released() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
+        let worker_path = path.clone();
+        let worker = thread::spawn(move || {
+            DatabaseFileLock::acquire(worker_path, LockMode::Shared).unwrap()
+        });
+
+        thread::sleep(Duration::from_millis(100));
+        assert!(!worker.is_finished());
+        drop(exclusive);
+        let shared = worker.join().unwrap();
+        drop(shared);
+    }
+
+    #[test]
+    fn lock_file_is_persistent_after_guard_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        {
+            let _guard = DatabaseFileLock::acquire(&path, LockMode::Shared).unwrap();
+        }
+        assert!(path.is_file(), "the lock file must not be deleted on drop");
+    }
+}
