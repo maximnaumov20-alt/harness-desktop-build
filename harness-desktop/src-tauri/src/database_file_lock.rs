@@ -207,11 +207,8 @@ mod tests {
         let _exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
 
         let started = std::time::Instant::now();
-        let result = DatabaseFileLock::acquire_timeout(
-            &path,
-            LockMode::Shared,
-            Duration::from_millis(60),
-        );
+        let result =
+            DatabaseFileLock::acquire_timeout(&path, LockMode::Shared, Duration::from_millis(60));
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
         assert!(started.elapsed() >= Duration::from_millis(50));
         assert!(started.elapsed() < Duration::from_secs(2));
