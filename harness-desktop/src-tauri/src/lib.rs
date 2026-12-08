@@ -541,6 +541,8 @@ struct TeamReply {
     events: Vec<String>,
 }
 
+// Conservative default: one active generation protects constrained local RAM/VRAM.
+// Raising this limit requires runtime memory budgeting and model-residency coordination.
 const MAX_PARALLEL_LLM_REQUESTS: usize = 1;
 fn local_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
@@ -3812,7 +3814,10 @@ async fn run_agent(
         return Err("Model ID должен содержать от 1 до 200 байт".into());
     }
     let mut config = AgentConfig { base_url, model };
-    let agent_decision = agent::route_request(&prompt);
+    let agent_decision = agent::route_conversation(
+        &prompt,
+        history.iter().filter_map(|message| message.content.as_deref()),
+    );
     let is_medical_request = agent_decision.primary == agent::ModelTarget::MedGemma;
     let has_authoritative_binding = load_agent_model_binding(
         &app,
@@ -4052,7 +4057,7 @@ async fn run_team(
     };
     let research_task = format!("Исследуй задачу и собери необходимые факты, риски и неизвестные. Задача: {task}{memory_prefix}");
     let design_task = format!("Разработай практический план решения с этапами, зависимостями и критериями готовности. Задача: {task}{memory_prefix}");
-    // Research и Planner работают параллельно. Их отчёты становятся входными сообщениями Reviewer.
+    // Research и Planner выполняются последовательно: общий LLM semaphore ограничен одним запросом, чтобы не перегружать локальную RAM/VRAM. Их отчёты становятся входными сообщениями Reviewer.
     let (research, design) = tokio::join!(
         ask_specialist(
             client.clone(),
