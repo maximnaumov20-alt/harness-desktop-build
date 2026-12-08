@@ -118,12 +118,14 @@ pub fn decide_recovery(snapshot: RecoverySnapshot) -> RecoveryDecision {
             }
         }
         P::Aborted => {
-            // Aborted is only valid before cutover. Require the same verified
-            // plaintext baseline as Prepared; do not infer safety from the
-            // production file's header alone.
+            // Aborted is only valid before cutover. The operation may have
+            // stopped before creating a backup, so a verified plaintext
+            // production database with no migration artifacts is also safe.
+            // A leftover staging file or an unexpected backup format still
+            // requires manual review.
             if production == A::VerifiedPlaintext
-                && backup == A::VerifiedPlaintext
-                && matches!(staging, A::Missing | A::VerifiedEncrypted)
+                && matches!(backup, A::Missing | A::VerifiedPlaintext)
+                && staging == A::Missing
             {
                 D::SafeToAbortBeforeCutover
             } else {
@@ -306,7 +308,7 @@ mod tests {
 
     #[test]
     fn terminal_phases_reject_inconsistent_backup_or_staging() {
-        for phase in [MigrationPhase::RolledBack, MigrationPhase::Aborted] {
+        for phase in [MigrationPhase::RolledBack] {
             for (backup, staging) in [
                 (ArtifactStatus::Missing, ArtifactStatus::Missing),
                 (ArtifactStatus::VerifiedEncrypted, ArtifactStatus::Missing),
@@ -327,6 +329,24 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            decide_recovery(snapshot(
+                MigrationPhase::Aborted,
+                ArtifactStatus::VerifiedPlaintext,
+                ArtifactStatus::Missing,
+                ArtifactStatus::Missing,
+            )),
+            RecoveryDecision::SafeToAbortBeforeCutover
+        );
+        assert_eq!(
+            decide_recovery(snapshot(
+                MigrationPhase::Aborted,
+                ArtifactStatus::VerifiedPlaintext,
+                ArtifactStatus::Missing,
+                ArtifactStatus::VerifiedEncrypted,
+            )),
+            RecoveryDecision::RequireManualIntervention
+        );
     }
 
     #[test]
