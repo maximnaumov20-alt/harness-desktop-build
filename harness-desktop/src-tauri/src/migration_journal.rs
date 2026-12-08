@@ -38,14 +38,20 @@ impl MigrationPhase {
                 | (Self::Switched, Self::Verified)
                 | (Self::Switched, Self::RollbackStarted)
                 | (Self::RollbackStarted, Self::RolledBack)
+                | (Self::Prepared, Self::RecoveryRequired)
+                | (Self::CutoverStarted, Self::RecoveryRequired)
+                | (Self::Switched, Self::RecoveryRequired)
                 | (Self::RollbackStarted, Self::RecoveryRequired)
+                | (Self::RecoveryRequired, Self::Verified)
+                | (Self::RecoveryRequired, Self::RolledBack)
+                | (Self::RecoveryRequired, Self::Aborted)
         )
     }
 
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Verified | Self::RolledBack | Self::Aborted | Self::RecoveryRequired
+            Self::Verified | Self::RolledBack | Self::Aborted
         )
     }
 }
@@ -429,6 +435,23 @@ mod tests {
             MigrationJournal::open(&path),
             Err(JournalError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn recovery_required_can_be_resolved_to_a_verified_terminal_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("migration.journal");
+        let mut journal = MigrationJournal::create(&path).unwrap();
+
+        journal
+            .transition(MigrationPhase::CutoverStarted)
+            .unwrap();
+        journal
+            .transition(MigrationPhase::RecoveryRequired)
+            .unwrap();
+        assert!(!journal.current().phase.is_terminal());
+        journal.transition(MigrationPhase::Verified).unwrap();
+        assert!(journal.current().phase.is_terminal());
     }
 
     #[test]
