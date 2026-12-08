@@ -100,6 +100,20 @@ const MEDICAL_TERMS: &[&str] = &[
     "diabetic",
 ];
 
+/// Routes a conversation using both the current prompt and prior message content.
+///
+/// Medical material in earlier turns is considered sensitive context too. This
+/// prevents a harmless-looking follow-up from sending medical history to Gemma.
+pub fn route_conversation<'a>(prompt: &str, history: impl IntoIterator<Item = &'a str>) -> RouteDecision {
+    let mut combined = String::with_capacity(prompt.len());
+    combined.push_str(prompt);
+    for message in history {
+        combined.push('\n');
+        combined.push_str(message);
+    }
+    route_request(&combined)
+}
+
 /// Routes clear medical requests to MedGemma; all other requests go to Gemma.
 ///
 /// Matching is intentionally conservative and deterministic. Ambiguous
@@ -134,7 +148,7 @@ pub fn route_request(request: &str) -> RouteDecision {
 
 #[cfg(test)]
 mod tests {
-    use super::{route_request, ModelTarget, MEDICAL_SAFETY_INSTRUCTION};
+    use super::{route_conversation, route_request, ModelTarget, MEDICAL_SAFETY_INSTRUCTION};
 
     #[test]
     fn routes_russian_lab_results_to_medgemma() {
@@ -174,6 +188,22 @@ mod tests {
     #[test]
     fn keeps_unrelated_questions_on_gemma() {
         let decision = route_request("Как настроить тему редактора кода?");
+        assert_eq!(decision.primary, ModelTarget::Gemma);
+        assert!(!decision.medical_safety_notice);
+    }
+
+    #[test]
+    fn routes_general_follow_up_to_medgemma_when_history_contains_medical_context() {
+        let history = ["Please remember these lab results: hemoglobin 10.2 g/dL"];
+        let decision = route_conversation("Can you summarize the earlier information?", history);
+        assert_eq!(decision.primary, ModelTarget::MedGemma);
+        assert!(decision.medical_safety_notice);
+    }
+
+    #[test]
+    fn keeps_general_conversation_on_gemma_when_history_is_nonmedical() {
+        let history = ["We are building a Rust desktop application."];
+        let decision = route_conversation("Explain the module structure", history);
         assert_eq!(decision.primary, ModelTarget::Gemma);
         assert!(!decision.medical_safety_notice);
     }
