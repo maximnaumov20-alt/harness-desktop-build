@@ -1,0 +1,33 @@
+name: Windows filesystem handle spike
+
+on:
+  push:
+    branches:
+      - "feat/local-dual-model-agent"
+    paths:
+      - "tools/fs-at-spike/**"
+      - ".github/workflows/fs-at-spike.yml"
+  pull_request:
+    paths:
+      - "tools/fs-at-spike/**"
+      - ".github/workflows/fs-at-spike.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-fs-at-spike:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting
+        run: cargo fmt --manifest-path tools/fs-at-spike/Cargo.toml --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --manifest-path tools/fs-at-spike/Cargo.toml --all-targets -- -D warnings
+      - name: Run isolated Windows filesystem tests
+        run: cargo test --manifest-path tools/fs-at-spike/Cargo.toml --all-targets

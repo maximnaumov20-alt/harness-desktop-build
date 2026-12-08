@@ -1,0 +1,145 @@
+name: Harness Desktop model integration smoke test
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths:
+      - ".github/workflows/model-integration.yml"
+      - "src-tauri/**"
+      - "scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-model-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-model-smoke:
+    name: Qwen GGUF + llama.cpp OpenAI API (CPU)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache pinned Qwen test model
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/harness-test-model
+          key: qwen25-05b-q4km-74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+
+      - name: Download and verify Qwen GGUF
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $modelDir = Join-Path $env:RUNNER_TEMP "harness-test-model"
+          $model = Join-Path $modelDir "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
+          if (-not (Test-Path $model)) {
+            $url = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/6dd44a1/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+            Invoke-WebRequest -Uri $url -OutFile $model
+          }
+          $actual = (Get-FileHash -Path $model -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+          if ($actual -ne $expected) {
+            Remove-Item -Force $model -ErrorAction SilentlyContinue
+            throw "Qwen GGUF SHA256 mismatch. Expected $expected, got $actual"
+          }
+          Write-Host "Verified Qwen GGUF: $actual"
+
+      - name: Download pinned llama.cpp Windows CPU release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $runtimeDir = Join-Path $env:RUNNER_TEMP "harness-llama"
+          $archive = Join-Path $env:RUNNER_TEMP "llama-b12248-bin-win-cpu-x64.zip"
+          New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+          $url = "https://github.com/ggml-org/llama.cpp/releases/download/b12248/llama-b12248-bin-win-cpu-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $expected = "bb306bfd390f8782c0acaba490505d12f07392791b48f1dd039387a5bacf1181"
+          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            Remove-Item -Force $archive -ErrorAction SilentlyContinue
+            throw "llama.cpp archive SHA256 mismatch. Expected $expected, got $actual"
+          }
+          Write-Host "Verified llama.cpp archive: $actual"
+          Expand-Archive -Path $archive -DestinationPath $runtimeDir -Force
+          $server = Get-ChildItem -Path $runtimeDir -Filter "llama-server.exe" -Recurse | Select-Object -First 1
+          if (-not $server) {
+            throw "Pinned llama.cpp archive does not contain llama-server.exe"
+          }
+          "LLAMA_SERVER_PATH=$($server.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "LLAMA_SERVER_DIR=$($server.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Start llama.cpp and verify local OpenAI-compatible chat API
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $model = Join-Path $env:RUNNER_TEMP "harness-test-model/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          $logDir = Join-Path $env:RUNNER_TEMP "harness-model-smoke-logs"
+          New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+          $stdout = Join-Path $logDir "llama-server.stdout.log"
+          $stderr = Join-Path $logDir "llama-server.stderr.log"
+          $arguments = @("-m", $model, "--host", "127.0.0.1", "--port", "8080", "--ctx-size", "2048", "--threads", "2", "--alias", "harness-smoke")
+          $server = Start-Process -FilePath $env:LLAMA_SERVER_PATH -ArgumentList $arguments -WorkingDirectory $env:LLAMA_SERVER_DIR -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $deadline = (Get-Date).AddMinutes(5)
+            $healthy = $false
+            while ((Get-Date) -lt $deadline) {
+              $server.Refresh()
+              if ($server.HasExited) {
+                throw "llama-server exited during startup with code $($server.ExitCode)"
+              }
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8080/health" -TimeoutSec 3
+                $healthy = $true
+                break
+              } catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+            if (-not $healthy) {
+              throw "llama-server did not become healthy within five minutes"
+            }
+            $body = @{
+              model = "harness-smoke"
+              messages = @(@{ role = "user"; content = "Ответь коротко по-русски: тест пройден?" })
+              max_tokens = 64
+              temperature = 0
+              stream = $false
+            } | ConvertTo-Json -Depth 8
+            $reply = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/v1/chat/completions" -ContentType "application/json" -Body $body -TimeoutSec 120
+            $text = [string]$reply.choices[0].message.content
+            if ([string]::IsNullOrWhiteSpace($text)) {
+              throw "Chat completion returned an empty assistant message"
+            }
+            Write-Host "Health endpoint: PASS"
+            Write-Host "OpenAI-compatible chat completion: PASS"
+            Write-Host "Non-empty response received ($($text.Length) characters)."
+            "Health endpoint: PASS" | Out-File (Join-Path $logDir "result.txt")
+            "Chat completion: PASS" | Out-File (Join-Path $logDir "result.txt") -Append
+            "Response length: $($text.Length)" | Out-File (Join-Path $logDir "result.txt") -Append
+          }
+          finally {
+            if ($server -and -not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+              $server.WaitForExit()
+            }
+          }
+
+      - name: Upload model smoke-test logs
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: Harness-Model-Integration-Smoke
+          path: ${{ runner.temp }}/harness-model-smoke-logs/**
+          if-no-files-found: warn
+          retention-days: 7

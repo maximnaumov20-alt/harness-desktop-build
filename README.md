@@ -1,52 +1,67 @@
 # Harness Desktop Build
 
-Публичный репозиторий облачной сборки Harness Desktop. Исходный код приложения хранится отдельно в закрытом репозитории:
+Публичный репозиторий Harness Desktop. Здесь находятся исходный проект приложения и инфраструктура его сборки.
 
-- Source: https://github.com/maximnaumov20-alt/harness-desktop
-- Build: https://github.com/maximnaumov20-alt/harness-desktop-build
+## Структура
 
-Здесь размещаются только инфраструктура сборки, инструкции и готовые установщики. Исходный код приложения сюда не копируется и в артефакты не включается.
+- `harness-desktop/` — приложение Harness Desktop: Rust/Tauri backend, React frontend, документация и Windows filesystem crates.
+- `.github/workflows/build-windows.yml` — ручная сборка Windows MSI/EXE установщиков.
+- `.github/workflows/harness-checks.yml` — CI для frontend, Rust backend и Windows WorkspaceFs.
 
-## Как устроена сборка
+## Разработка
 
-1. Владелец запускает workflow Build Harness Desktop вручную.
-2. Указывает полный 40-символьный SHA коммита из закрытого репозитория.
-3. Workflow получает исходники с помощью отдельного read-only токена.
-4. Токен используется только действием checkout и не передаётся скриптам сборки.
-5. На Windows GitHub-hosted runner выполняются frontend-проверки, Rust fmt/check/Clippy/tests и сборка Tauri.
-6. В артефакт попадают только установщики .msi и .exe.
+Рабочий каталог приложения — `harness-desktop/`.
 
-Workflow не запускается на pull_request, push или issue из публичного репозитория. Это намеренно: публичные PR не должны получать доступ к credential закрытого репозитория.
+Локальные команды из этого каталога:
 
-## Однократная настройка доступа
+```powershell
+npm ci
+npm run test:contract
+npm run build
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+```
 
-Создайте Fine-grained personal access token в GitHub с такими ограничениями:
+Windows WorkspaceFs проверяется отдельно:
 
-- Resource owner: ваш аккаунт.
-- Repository access: Only select repositories → harness-desktop.
-- Repository permissions: Contents: Read-only.
-- Другие разрешения не выдавать.
-- Срок действия выбрать минимально удобный.
+```powershell
+cargo fmt --manifest-path tools/windows-workspace-fs/Cargo.toml --all -- --check
+cargo check --locked --manifest-path tools/windows-workspace-fs/Cargo.toml --all-targets
+cargo clippy --locked --manifest-path tools/windows-workspace-fs/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path tools/windows-workspace-fs/Cargo.toml --all-targets
+```
 
-Добавьте токен в Settings → Secrets and variables → Actions → New repository secret этого репозитория:
+CI запускается для pull request и push в `main`, когда меняется каталог приложения. Workflow не получает секретов и не обращается к приватному репозиторию.
 
-- Name: HARNESS_SOURCE_READ_TOKEN
-- Secret: созданный токен.
-
-Не публикуйте токен и не вставляйте его в исходники, Issues или сообщения. При необходимости отзовите его в GitHub Settings.
-
-## Запуск
+## Сборка установщиков
 
 1. Откройте вкладку Actions.
-2. Выберите Build Harness Desktop.
-3. Нажмите Run workflow.
-4. Введите полный commit SHA из закрытого репозитория.
-5. После успешного завершения скачайте артефакт harness-desktop-installers.
+2. Выберите **Build Harness Desktop**.
+3. Нажмите **Run workflow**.
+4. После успешного завершения скачайте артефакт `harness-desktop-installers`.
 
-Для сборки из текущей основной ветки сначала убедитесь, что нужные изменения уже находятся в main закрытого репозитория.
+Сборка выполняется из текущего checkout этого репозитория, каталог приложения: `harness-desktop/`. Доступ к приватному репозиторию и PAT больше не требуются.
 
-## Ограничения
+## История переноса
 
-Публичные GitHub Actions для стандартных GitHub-hosted runners обычно не расходуют минуты приватного репозитория. Это не означает гарантированно неограниченную эксплуатацию: действуют правила добросовестного использования GitHub, лимиты параллельности, длительности задач и хранения артефактов.
+Исходный снимок импортирован из `maximnaumov20-alt/harness-desktop`, ветка `feat/local-dual-model-agent`, commit `bbfa0adcd426ea1f9e57a822086590174d24c3d7`. Дальнейшая разработка в этом репозитории ведётся в каталоге `harness-desktop/`.
 
-Внешние GitHub Actions в workflow закреплены на commit SHA, а не на плавающие версии тегов. Публикация GitHub Release пока не включена. Сначала нужно проверить сборку и безопасность процесса.
+Перенос исходников не означает, что приложение прошло сборку или тестирование. Результаты CI являются единственным основанием отмечать проверки как пройденные.
+
+
+## Database migration recovery boundary
+
+The Rust backend includes an advisory-only migration recovery classifier in
+`harness-desktop/src-tauri/src/migration_recovery.rs`. It evaluates the durable
+journal phase together with independently verified production, backup, and
+staging artifact states, and returns a conservative recommendation.
+
+This module does **not** inspect files, open databases, change journal phases,
+rename or replace files, delete staging artifacts, or perform production
+cutover. Unknown, invalid, and ambiguous states require manual intervention.
+The classifier is not a crash-recovery executor and does not make the current
+plaintext production database encrypted. Production cutover remains disabled
+until a separately tested coordinator covers cross-process exclusion, WAL/SHM
+handling, atomic switching, backup retention, and crash recovery.

@@ -1,0 +1,27 @@
+name: Предложить улучшение
+description: Предложить новую возможность или изменение поведения
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему решает предложение?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как должно работать?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные альтернативы
+  - type: textarea
+    id: impact
+    attributes:
+      label: Влияние на безопасность, приватность и производительность
+      description: Укажите, нужны ли новые разрешения, сетевые обращения или хранение данных.
