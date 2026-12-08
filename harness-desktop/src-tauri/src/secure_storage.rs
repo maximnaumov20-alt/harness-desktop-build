@@ -6,12 +6,12 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree, HANDLE};
+use windows_sys::Win32::Security::Cryptography::{
+    CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
-};
-use windows_sys::Win32::Security::Cryptography::{
-    CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -43,8 +43,7 @@ fn read_protected_key_file(path: &Path) -> Result<Vec<u8>, std::io::Error> {
 
     let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: the output structure is writable and the opened file handle is valid.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
-        == 0
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) } == 0
     {
         return Err(std::io::Error::last_os_error());
     }
@@ -314,7 +313,6 @@ pub fn open_encrypted_connection(
 mod tests {
     use super::*;
     use std::fs;
-
 
     #[test]
     fn oversized_dpapi_file_is_rejected_before_full_read() {
