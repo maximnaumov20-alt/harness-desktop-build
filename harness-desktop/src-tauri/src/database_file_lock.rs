@@ -264,15 +264,23 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let worker_path = path.clone();
+        let (acquired_tx, acquired_rx) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
-            DatabaseFileLock::acquire(worker_path, LockMode::Shared).unwrap()
+            let shared = DatabaseFileLock::acquire(worker_path, LockMode::Shared).unwrap();
+            acquired_tx.send(()).unwrap();
+            drop(shared);
         });
 
         thread::sleep(Duration::from_millis(100));
-        assert!(!worker.is_finished());
+        assert!(
+            acquired_rx.try_recv().is_err(),
+            "shared acquisition must remain blocked while the exclusive lock is held"
+        );
         drop(exclusive);
-        let shared = worker.join().unwrap();
-        drop(shared);
+        acquired_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("shared acquisition should complete after exclusive release");
+        worker.join().unwrap();
     }
 
     #[test]
