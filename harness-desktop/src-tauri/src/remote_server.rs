@@ -60,13 +60,11 @@ pub fn start_if_configured(app: tauri::AppHandle) {
     match (cert, key) {
         (None, None) => {
             tracing::info!("Удалённый API выключен: не заданы HARNESS_REMOTE_API_CERT и HARNESS_REMOTE_API_KEY");
-            return;
         }
         (Some(_), None) | (None, Some(_)) => {
             tracing::error!(
                 "Удалённый API не запущен: для HTTPS нужны оба файла сертификата и ключа"
             );
-            return;
         }
         (Some(cert), Some(key)) => {
             if SERVER_STARTED.load(Ordering::Acquire) {
