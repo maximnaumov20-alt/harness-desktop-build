@@ -6,6 +6,7 @@
 //! network listener; transport must be added only with authentication and TLS.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const API_VERSION: u16 = 1;
 pub const MAX_REQUEST_ID_BYTES: usize = 64;
