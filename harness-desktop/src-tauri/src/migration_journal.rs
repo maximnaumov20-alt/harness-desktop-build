@@ -169,7 +169,7 @@ impl MigrationJournal {
                 "открытый объект журнала не является обычным файлом".to_string(),
             ));
         }
-        validate_single_link(&opened_metadata)?;
+        validate_single_link(&file)?;
 
         const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
         if opened_metadata.len() > MAX_JOURNAL_BYTES {
@@ -414,10 +414,15 @@ impl LockedMigrationJournal {
 }
 
 #[cfg(unix)]
-fn validate_single_link(metadata: &std::fs::Metadata) -> Result<(), JournalError> {
+fn validate_single_link(file: &File) -> Result<(), JournalError> {
     use std::os::unix::fs::MetadataExt;
 
-    if metadata.nlink() != 1 {
+    if file
+        .metadata()
+        .map_err(|error| JournalError::Io(error.to_string()))?
+        .nlink()
+        != 1
+    {
         return Err(JournalError::InvalidPath(
             "журнал не должен иметь дополнительные жёсткие ссылки".to_string(),
         ));
@@ -426,22 +431,32 @@ fn validate_single_link(metadata: &std::fs::Metadata) -> Result<(), JournalError
 }
 
 #[cfg(windows)]
-fn validate_single_link(metadata: &std::fs::Metadata) -> Result<(), JournalError> {
-    use std::os::windows::fs::MetadataExt;
+fn validate_single_link(file: &File) -> Result<(), JournalError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
 
-    match metadata.number_of_links() {
-        Some(1) => Ok(()),
-        Some(_) => Err(JournalError::InvalidPath(
-            "журнал не должен иметь дополнительные жёсткие ссылки".to_string(),
-        )),
-        None => Err(JournalError::InvalidPath(
-            "не удалось проверить число жёстких ссылок журнала".to_string(),
-        )),
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the output structure is writable and the handle remains valid
+    // because the borrowed File owns it for the duration of this call.
+    let succeeded = unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information)
+    };
+    if succeeded == 0 {
+        return Err(JournalError::Io(std::io::Error::last_os_error().to_string()));
     }
+    if information.nNumberOfLinks != 1 {
+        return Err(JournalError::InvalidPath(
+            "журнал не должен иметь дополнительные жёсткие ссылки".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(any(unix, windows)))]
-fn validate_single_link(_metadata: &std::fs::Metadata) -> Result<(), JournalError> {
+fn validate_single_link(_file: &File) -> Result<(), JournalError> {
     Ok(())
 }
 
