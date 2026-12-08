@@ -104,7 +104,10 @@ const MEDICAL_TERMS: &[&str] = &[
 ///
 /// Medical material in earlier turns is considered sensitive context too. This
 /// prevents a harmless-looking follow-up from sending medical history to Gemma.
-pub fn route_conversation<'a>(prompt: &str, history: impl IntoIterator<Item = &'a str>) -> RouteDecision {
+pub fn route_conversation<'a>(
+    prompt: &str,
+    history: impl IntoIterator<Item = &'a str>,
+) -> RouteDecision {
     let mut combined = String::with_capacity(prompt.len());
     combined.push_str(prompt);
     for message in history {
