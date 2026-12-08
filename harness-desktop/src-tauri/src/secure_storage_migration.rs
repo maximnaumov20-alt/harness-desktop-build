@@ -290,6 +290,13 @@ pub fn prepare_encrypted_migration(
     use crate::database_file_lock::{DatabaseFileLock, LockMode};
 
     let source_path = source_path.as_ref();
+
+    // Close local connection admission and wait for every ManagedConnection
+    // to drop before taking the cross-process exclusive lock.
+    let _lifecycle_lease = crate::database_lifecycle::global()
+        .begin_migration(lock_timeout)
+        .map_err(|error| format!("Не удалось остановить подключения к базе перед миграцией: {error}"))?;
+
     let _exclusive_lock =
         DatabaseFileLock::acquire_timeout(lock_path, LockMode::Exclusive, lock_timeout).map_err(
             |error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"),
