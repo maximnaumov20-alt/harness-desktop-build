@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod database_lifecycle;
 #[cfg(windows)]
 pub mod database_file_lock;
 pub mod permission_gate;
@@ -346,13 +347,14 @@ fn backfill_legacy_medical_flags(db: &mut Connection) -> Result<(), String> {
     Ok(())
 }
 
-/// SQLite connection that retains the cross-process database lock for its
-/// entire lifetime. Field order is intentional: the connection is dropped
-/// before the lock guard releases the shared lock.
+/// SQLite connection guarded by both the in-process lifecycle lease and the
+/// cross-process shared lock. Field order is intentional: the connection is
+/// dropped first, then the OS lock, then the local lease admits migrations.
 struct ManagedConnection {
     connection: Connection,
     #[cfg(windows)]
     _lock: database_file_lock::DatabaseFileLock,
+    _lifecycle_lease: database_lifecycle::ConnectionLease,
 }
 
 impl std::ops::Deref for ManagedConnection {
@@ -370,6 +372,9 @@ impl std::ops::DerefMut for ManagedConnection {
 }
 
 fn open_memory_db(app: &tauri::AppHandle) -> Result<ManagedConnection, String> {
+    let lifecycle_lease = database_lifecycle::global()
+        .acquire_connection(std::time::Duration::from_secs(10))
+        .map_err(|error| format!("Не удалось получить разрешение на подключение к базе памяти: {error}"))?;
     let mut dir = app
         .path()
         .app_data_dir()
@@ -439,6 +444,7 @@ fn open_memory_db(app: &tauri::AppHandle) -> Result<ManagedConnection, String> {
         connection: db,
         #[cfg(windows)]
         _lock: database_lock,
+        _lifecycle_lease: lifecycle_lease,
     })
 }
 
