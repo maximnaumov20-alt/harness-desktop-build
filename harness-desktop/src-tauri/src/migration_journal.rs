@@ -189,7 +189,10 @@ impl MigrationJournal {
         let mut previous_phase = None;
         let mut current = None;
 
-        for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        for line in bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
             let record: MigrationJournalRecord = serde_json::from_slice(line)
                 .map_err(|error| JournalError::Corrupt(error.to_string()))?;
             if record.version != JOURNAL_VERSION {
@@ -280,11 +283,7 @@ impl MigrationJournal {
         self.append_record(next, false)
     }
 
-    fn append_record(
-        &mut self,
-        phase: MigrationPhase,
-        initial: bool,
-    ) -> Result<(), JournalError> {
+    fn append_record(&mut self, phase: MigrationPhase, initial: bool) -> Result<(), JournalError> {
         let sequence = if initial {
             0
         } else {
@@ -321,10 +320,7 @@ impl MigrationJournal {
         {
             // A failed sync has ambiguous durability. Try to remove a partial
             // append, but never continue using this instance after the failure.
-            let _ = self
-                .file
-                .set_len(start)
-                .and_then(|()| self.file.sync_all());
+            let _ = self.file.set_len(start).and_then(|()| self.file.sync_all());
             self.durability_uncertain = true;
             return Err(JournalError::Io(error.to_string()));
         }
@@ -365,9 +361,7 @@ mod tests {
 
         {
             let mut journal = MigrationJournal::create(&path).unwrap();
-            journal
-                .transition(MigrationPhase::CutoverStarted)
-                .unwrap();
+            journal.transition(MigrationPhase::CutoverStarted).unwrap();
             journal.transition(MigrationPhase::Switched).unwrap();
             journal.transition(MigrationPhase::Verified).unwrap();
             assert!(journal.current().phase.is_terminal());
@@ -404,9 +398,7 @@ mod tests {
         let path = directory.path().join("migration.journal");
         {
             let mut journal = MigrationJournal::create(&path).unwrap();
-            journal
-                .transition(MigrationPhase::CutoverStarted)
-                .unwrap();
+            journal.transition(MigrationPhase::CutoverStarted).unwrap();
         }
         let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         file.write_all(b"{\"version\":1,\"sequence\":2").unwrap();
