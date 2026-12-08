@@ -187,7 +187,10 @@ impl RemoteApiToken {
 
     /// Export only the one-way digest for local persistence.
     pub fn digest_hex(&self) -> String {
-        self.digest.iter().map(|byte| format!("{byte:02x}")).collect()
+        self.digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// Verify a presented bearer token without comparing secret strings.
