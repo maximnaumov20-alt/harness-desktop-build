@@ -304,7 +304,11 @@ mod tests {
 
         let staged = export_plaintext_to_encrypted_staging(&source_path, &staging_path, &key)
             .expect("export and verify encrypted staging database");
-        assert_eq!(staged, staging_path);
+        assert_eq!(
+            staged,
+            staging_path.canonicalize().expect("canonical staging path"),
+            "returned path must match the filesystem canonical path on Windows"
+        );
         assert!(staged.exists());
 
         let after = fs::read(&source_path).expect("read source after export");
