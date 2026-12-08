@@ -63,20 +63,20 @@ impl DatabaseFileLock {
         timeout: Duration,
     ) -> io::Result<Self> {
         let path = path.as_ref();
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
         loop {
             match Self::acquire_inner(path, mode, true) {
                 Ok(guard) => return Ok(guard),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    let now = Instant::now();
-                    if now >= deadline {
+                    let elapsed = started.elapsed();
+                    if elapsed >= timeout {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
                             "timed out waiting for database lock",
                         ));
                     }
                     std::thread::sleep(
-                        Duration::from_millis(10).min(deadline.saturating_duration_since(now)),
+                        Duration::from_millis(10).min(timeout.saturating_sub(elapsed)),
                     );
                 }
                 Err(error) => return Err(error),
