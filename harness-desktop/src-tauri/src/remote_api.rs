@@ -278,4 +278,31 @@ mod tests {
         let decoded: ChatRequest = serde_json::from_slice(&encoded).expect("request deserializes");
         assert_eq!(decoded, request);
     }
+    #[test]
+    fn generated_remote_token_verifies_and_is_not_debugged() {
+        let (verifier, token) = RemoteApiToken::generate().expect("token generation");
+        assert_eq!(token.len(), 64);
+        assert!(verifier.verify(&token));
+        assert!(!format!("{verifier:?}").contains(&token));
+    }
+
+    #[test]
+    fn remote_token_rejects_wrong_or_malformed_candidates() {
+        let (verifier, token) = RemoteApiToken::generate().expect("token generation");
+        let mut changed = token.into_bytes();
+        changed[0] = if changed[0] == b'0' { b'1' } else { b'0' };
+        let changed = String::from_utf8(changed).expect("ASCII token");
+        assert!(!verifier.verify(&changed));
+        assert!(!verifier.verify("short"));
+        assert!(!verifier.verify(&"z".repeat(64)));
+    }
+
+    #[test]
+    fn remote_token_can_be_restored_from_hex() {
+        let (_, token) = RemoteApiToken::generate().expect("token generation");
+        let restored = RemoteApiToken::from_token(&token).expect("valid token");
+        assert!(restored.verify(&token));
+        assert!(RemoteApiToken::from_token("not-a-token").is_err());
+    }
+
 }
