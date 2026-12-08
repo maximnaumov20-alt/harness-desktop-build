@@ -15,8 +15,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
-const LOCK_RANGE_LOW: u32 = u32::MAX;
-const LOCK_RANGE_HIGH: u32 = u32::MAX;
+// One byte is sufficient for a process-wide mutex.
+const LOCK_RANGE_LENGTH_LOW: u32 = 1;
+const LOCK_RANGE_LENGTH_HIGH: u32 = 0;
 
 /// Access requested for the database coordination file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,13 +73,18 @@ impl DatabaseFileLock {
                 file.as_raw_handle() as HANDLE,
                 flags,
                 0,
-                LOCK_RANGE_LOW,
-                LOCK_RANGE_HIGH,
+                LOCK_RANGE_LENGTH_LOW,
+                LOCK_RANGE_LENGTH_HIGH,
                 &mut overlapped,
             )
         };
         if acquired == 0 {
-            return Err(io::Error::last_os_error());
+            let error = io::Error::last_os_error();
+            // ERROR_LOCK_VIOLATION is the nonblocking contention result.
+            if nonblocking && error.raw_os_error() == Some(33) {
+                return Err(io::Error::from(io::ErrorKind::WouldBlock));
+            }
+            return Err(error);
         }
 
         Ok(Self { file, overlapped })
@@ -126,10 +132,7 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
-        assert!(
-            matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock
-            || error.raw_os_error() == Some(33))
-        );
+        assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
     }
