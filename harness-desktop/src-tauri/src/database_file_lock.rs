@@ -9,6 +9,7 @@ use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -62,9 +63,29 @@ impl DatabaseFileLock {
         mode: LockMode,
         timeout: Duration,
     ) -> io::Result<Self> {
+        let not_cancelled = AtomicBool::new(false);
+        Self::acquire_timeout_cancellable(path, mode, timeout, &not_cancelled)
+    }
+
+    /// Attempts acquisition until the timeout expires or cancellation is requested.
+    ///
+    /// Cancellation is observed between nonblocking lock attempts. The caller
+    /// owns the flag and may set it from another thread with Release ordering.
+    pub fn acquire_timeout_cancellable(
+        path: impl AsRef<Path>,
+        mode: LockMode,
+        timeout: Duration,
+        cancelled: &AtomicBool,
+    ) -> io::Result<Self> {
         let path = path.as_ref();
         let started = Instant::now();
         loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "database lock acquisition cancelled",
+                ));
+            }
             match Self::acquire_inner(path, mode, true) {
                 Ok(guard) => return Ok(guard),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -182,6 +203,7 @@ mod tests {
     use super::{DatabaseFileLock, LockMode};
     use std::io;
     use std::process::Command;
+    use std::sync::atomic::AtomicBool;
     use std::thread;
     use std::time::Duration;
 
@@ -205,6 +227,21 @@ mod tests {
         assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
+    }
+
+    #[test]
+    fn cancelled_acquire_returns_interrupted() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let cancelled = AtomicBool::new(true);
+
+        let result = DatabaseFileLock::acquire_timeout_cancellable(
+            &path,
+            LockMode::Shared,
+            Duration::from_secs(5),
+            &cancelled,
+        );
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Interrupted));
     }
 
     #[test]
