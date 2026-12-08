@@ -49,3 +49,19 @@ CI запускается для pull request и push в `main`, когда ме
 Исходный снимок импортирован из `maximnaumov20-alt/harness-desktop`, ветка `feat/local-dual-model-agent`, commit `bbfa0adcd426ea1f9e57a822086590174d24c3d7`. Дальнейшая разработка в этом репозитории ведётся в каталоге `harness-desktop/`.
 
 Перенос исходников не означает, что приложение прошло сборку или тестирование. Результаты CI являются единственным основанием отмечать проверки как пройденные.
+
+
+## Database migration recovery boundary
+
+The Rust backend includes an advisory-only migration recovery classifier in
+`harness-desktop/src-tauri/src/migration_recovery.rs`. It evaluates the durable
+journal phase together with independently verified production, backup, and
+staging artifact states, and returns a conservative recommendation.
+
+This module does **not** inspect files, open databases, change journal phases,
+rename or replace files, delete staging artifacts, or perform production
+cutover. Unknown, invalid, and ambiguous states require manual intervention.
+The classifier is not a crash-recovery executor and does not make the current
+plaintext production database encrypted. Production cutover remains disabled
+until a separately tested coordinator covers cross-process exclusion, WAL/SHM
+handling, atomic switching, backup retention, and crash recovery.
