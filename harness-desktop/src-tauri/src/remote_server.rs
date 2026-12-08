@@ -2,23 +2,31 @@
 //!
 //! The listener is disabled unless a TLS certificate and private key are configured.
 //! It binds to loopback by default; LAN exposure requires an explicit opt-in.
-use crate::remote_api::{ApiError, ChatRequest, ChatStreamEvent, RemoteApiToken, ServerInfo, API_VERSION};
+use crate::remote_api::{
+    ApiError, ChatRequest, ChatStreamEvent, RemoteApiToken, ServerInfo, API_VERSION,
+};
 use axum::{
     body::Body,
-    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Request, State},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Request, State,
+    },
     http::{header::AUTHORIZATION, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use rusqlite::OptionalExtension;
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, OnceLock, RwLock, atomic::{AtomicBool, Ordering}},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock, RwLock,
+    },
     time::Duration,
 };
-use rusqlite::OptionalExtension;
 use tauri::Manager;
 use tokio::sync::Semaphore;
 
@@ -37,7 +45,9 @@ static SERVER_STARTED: AtomicBool = AtomicBool::new(false);
 
 pub fn install_token(token: RemoteApiToken) -> Result<(), String> {
     if let Some(current) = AUTH_TOKEN.get() {
-        *current.write().map_err(|_| "remote API auth lock poisoned")? = token;
+        *current
+            .write()
+            .map_err(|_| "remote API auth lock poisoned")? = token;
     } else {
         let _ = AUTH_TOKEN.set(Arc::new(RwLock::new(token)));
     }
@@ -53,7 +63,9 @@ pub fn start_if_configured(app: tauri::AppHandle) {
             return;
         }
         (Some(_), None) | (None, Some(_)) => {
-            tracing::error!("Удалённый API не запущен: для HTTPS нужны оба файла сертификата и ключа");
+            tracing::error!(
+                "Удалённый API не запущен: для HTTPS нужны оба файла сертификата и ключа"
+            );
             return;
         }
         (Some(cert), Some(key)) => {
@@ -72,7 +84,9 @@ pub fn start_if_configured(app: tauri::AppHandle) {
                 }
             };
             let _ = install_token(token);
-            let Some(auth) = AUTH_TOKEN.get().cloned() else { return; };
+            let Some(auth) = AUTH_TOKEN.get().cloned() else {
+                return;
+            };
             let bind = std::env::var("HARNESS_REMOTE_API_BIND")
                 .unwrap_or_else(|_| "127.0.0.1:8765".to_string());
             let address: SocketAddr = match bind.parse() {
@@ -83,12 +97,17 @@ pub fn start_if_configured(app: tauri::AppHandle) {
                 }
             };
             if !address.ip().is_loopback()
-                && !std::env::var("HARNESS_REMOTE_API_ALLOW_LAN").map(|value| value == "1").unwrap_or(false)
+                && !std::env::var("HARNESS_REMOTE_API_ALLOW_LAN")
+                    .map(|value| value == "1")
+                    .unwrap_or(false)
             {
                 tracing::error!("LAN bind отклонён: установи HARNESS_REMOTE_API_ALLOW_LAN=1 после настройки firewall");
                 return;
             }
-            if SERVER_STARTED.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            if SERVER_STARTED
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
                 return;
             }
             let state = Arc::new(ServerState {
@@ -110,12 +129,17 @@ pub fn start_if_configured(app: tauri::AppHandle) {
 
 fn load_token(app: &tauri::AppHandle) -> Result<Option<RemoteApiToken>, String> {
     let db = crate::open_memory_db(app)?;
-    let digest: Option<String> = db.query_row(
-        "SELECT value FROM app_settings WHERE key='remote_api_token_sha256'",
-        [],
-        |row| row.get(0),
-    ).optional().map_err(|error| error.to_string())?;
-    digest.map(|value| RemoteApiToken::from_digest_hex(&value).map_err(str::to_owned)).transpose()
+    let digest: Option<String> = db
+        .query_row(
+            "SELECT value FROM app_settings WHERE key='remote_api_token_sha256'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    digest
+        .map(|value| RemoteApiToken::from_digest_hex(&value).map_err(str::to_owned))
+        .transpose()
 }
 
 async fn serve(
@@ -125,7 +149,8 @@ async fn serve(
     state: Arc<ServerState>,
 ) -> Result<(), String> {
     let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
-        .await.map_err(|error| format!("Не удалось загрузить TLS certificate/key: {error}"))?;
+        .await
+        .map_err(|error| format!("Не удалось загрузить TLS certificate/key: {error}"))?;
     let protected = Router::new()
         .route("/api/v1/server", get(server_info))
         .route("/api/v1/chat", post(chat))
@@ -148,15 +173,23 @@ async fn authenticate(
     request: Request<Body>,
     next: Next,
 ) -> Response {
-    let candidate = request.headers().get(AUTHORIZATION)
+    let candidate = request
+        .headers()
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    let valid = candidate.and_then(|candidate| state.token.read().ok().map(|token| token.verify(candidate))).unwrap_or(false);
+    let valid = candidate
+        .and_then(|candidate| state.token.read().ok().map(|token| token.verify(candidate)))
+        .unwrap_or(false);
     if !valid {
-        return (StatusCode::UNAUTHORIZED, Json(ApiError {
-            code: "unauthorized".into(),
-            message: "A valid bearer token is required".into(),
-        })).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(ApiError {
+                code: "unauthorized".into(),
+                message: "A valid bearer token is required".into(),
+            }),
+        )
+            .into_response();
     }
     next.run(request).await
 }
@@ -173,10 +206,7 @@ async fn server_info() -> Json<ServerInfo> {
     health().await
 }
 
-async fn chat(
-    State(state): State<Arc<ServerState>>,
-    Json(request): Json<ChatRequest>,
-) -> Response {
+async fn chat(State(state): State<Arc<ServerState>>, Json(request): Json<ChatRequest>) -> Response {
     match execute_chat(&state, request).await {
         Ok(reply) => Json(reply).into_response(),
         Err((status, error)) => (status, Json(error)).into_response(),
@@ -187,7 +217,9 @@ async fn chat_websocket(
     State(state): State<Arc<ServerState>>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    upgrade.max_message_size(MAX_BODY_BYTES).max_frame_size(MAX_BODY_BYTES)
+    upgrade
+        .max_message_size(MAX_BODY_BYTES)
+        .max_frame_size(MAX_BODY_BYTES)
         .on_upgrade(move |socket| websocket_session(socket, state))
 }
 
@@ -203,22 +235,54 @@ async fn websocket_session(mut socket: WebSocket, state: Arc<ServerState>) {
             Err(_) => {
                 let event = ChatStreamEvent::Failed {
                     request_id: "invalid".into(),
-                    error: ApiError { code: "invalid_json".into(), message: "Malformed chat request".into() },
+                    error: ApiError {
+                        code: "invalid_json".into(),
+                        message: "Malformed chat request".into(),
+                    },
                 };
-                if send_event(&mut socket, event).await.is_err() { break; }
+                if send_event(&mut socket, event).await.is_err() {
+                    break;
+                }
                 continue;
             }
         };
         let request_id = request.request_id.clone();
-        if send_event(&mut socket, ChatStreamEvent::Started { request_id: request_id.clone() }).await.is_err() { break; }
+        if send_event(
+            &mut socket,
+            ChatStreamEvent::Started {
+                request_id: request_id.clone(),
+            },
+        )
+        .await
+        .is_err()
+        {
+            break;
+        }
         match execute_chat(&state, request).await {
             Ok(reply) => {
-                let _ = send_event(&mut socket, ChatStreamEvent::Status { message: "Generation completed".into() }).await;
-                let _ = send_event(&mut socket, ChatStreamEvent::Token { text: reply.answer }).await;
-                if send_event(&mut socket, ChatStreamEvent::Completed { request_id }).await.is_err() { break; }
+                let _ = send_event(
+                    &mut socket,
+                    ChatStreamEvent::Status {
+                        message: "Generation completed".into(),
+                    },
+                )
+                .await;
+                let _ =
+                    send_event(&mut socket, ChatStreamEvent::Token { text: reply.answer }).await;
+                if send_event(&mut socket, ChatStreamEvent::Completed { request_id })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
             }
             Err((_, error)) => {
-                if send_event(&mut socket, ChatStreamEvent::Failed { request_id, error }).await.is_err() { break; }
+                if send_event(&mut socket, ChatStreamEvent::Failed { request_id, error })
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
             }
         }
     }
@@ -226,41 +290,91 @@ async fn websocket_session(mut socket: WebSocket, state: Arc<ServerState>) {
 
 async fn send_event(socket: &mut WebSocket, event: ChatStreamEvent) -> Result<(), String> {
     let json = serde_json::to_string(&event).map_err(|error| error.to_string())?;
-    socket.send(Message::Text(json.into())).await.map_err(|error| error.to_string())
+    socket
+        .send(Message::Text(json.into()))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn execute_chat(
     state: &Arc<ServerState>,
     request: ChatRequest,
 ) -> Result<crate::AgentReply, (StatusCode, ApiError)> {
-    request.validate().map_err(|error| (StatusCode::BAD_REQUEST, error.as_api_error()))?;
-    let _permit = state.permits.try_acquire().map_err(|_| (
-        StatusCode::TOO_MANY_REQUESTS,
-        ApiError { code: "server_busy".into(), message: "The server is processing its maximum number of requests".into() },
-    ))?;
-    let history = request.history.into_iter().map(|message| crate::ChatMessage {
-        role: message.role,
-        content: Some(message.content),
-        tool_calls: Vec::new(),
-        tool_call_id: None,
-    }).collect();
-    let workspace = state.app.path().app_data_dir()
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, ApiError { code: "workspace_unavailable".into(), message: error.to_string() }))?
+    request
+        .validate()
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.as_api_error()))?;
+    let _permit = state.permits.try_acquire().map_err(|_| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            ApiError {
+                code: "server_busy".into(),
+                message: "The server is processing its maximum number of requests".into(),
+            },
+        )
+    })?;
+    let history = request
+        .history
+        .into_iter()
+        .map(|message| crate::ChatMessage {
+            role: message.role,
+            content: Some(message.content),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        })
+        .collect();
+    let workspace = state
+        .app
+        .path()
+        .app_data_dir()
+        .map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ApiError {
+                    code: "workspace_unavailable".into(),
+                    message: error.to_string(),
+                },
+            )
+        })?
         .join("remote-workspace");
-    std::fs::create_dir_all(&workspace).map_err(|error| (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        ApiError { code: "workspace_unavailable".into(), message: error.to_string() },
-    ))?;
+    std::fs::create_dir_all(&workspace).map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError {
+                code: "workspace_unavailable".into(),
+                message: error.to_string(),
+            },
+        )
+    })?;
     let workspace = workspace.to_string_lossy().into_owned();
     let result = tokio::time::timeout(
         CHAT_TIMEOUT,
-        crate::run_agent(state.app.clone(), "router-managed".into(), "router-managed".into(), request.prompt, history, workspace),
-    ).await.map_err(|_| (
-        StatusCode::GATEWAY_TIMEOUT,
-        ApiError { code: "request_timeout".into(), message: "Agent request timed out".into() },
-    ))?.map_err(|error| (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        ApiError { code: "agent_error".into(), message: error.chars().take(1000).collect() },
-    ))?;
+        crate::run_agent(
+            state.app.clone(),
+            "router-managed".into(),
+            "router-managed".into(),
+            request.prompt,
+            history,
+            workspace,
+        ),
+    )
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::GATEWAY_TIMEOUT,
+            ApiError {
+                code: "request_timeout".into(),
+                message: "Agent request timed out".into(),
+            },
+        )
+    })?
+    .map_err(|error| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ApiError {
+                code: "agent_error".into(),
+                message: error.chars().take(1000).collect(),
+            },
+        )
+    })?;
     Ok(result)
 }
