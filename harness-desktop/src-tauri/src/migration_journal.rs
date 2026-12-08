@@ -568,7 +568,10 @@ mod tests {
             std::path::PathBuf::from(lock_path),
             LockMode::Exclusive,
         );
-        assert_eq!(probe.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        match probe {
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
+            Ok(_guard) => panic!("exclusive journal lock was unexpectedly reentrant"),
+        }
 
         drop(journal);
         let reopened = LockedMigrationJournal::open(&path).unwrap();
