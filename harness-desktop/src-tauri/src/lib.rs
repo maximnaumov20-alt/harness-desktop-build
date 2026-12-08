@@ -5,8 +5,8 @@ pub mod database_lifecycle;
 pub mod migration_journal;
 pub mod migration_manifest;
 pub mod migration_recovery;
-pub mod remote_api;
 pub mod permission_gate;
+pub mod remote_api;
 #[cfg(windows)]
 pub mod secure_storage;
 #[cfg(windows)]
