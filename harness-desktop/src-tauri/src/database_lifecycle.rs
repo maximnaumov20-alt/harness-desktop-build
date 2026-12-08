@@ -96,7 +96,7 @@ impl LifecycleCoordinator {
 
     /// Stop admitting connections, then wait until all current leases drain.
     pub fn begin_migration(&self, timeout: Duration) -> Result<MigrationLease, LifecycleError> {
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
         let mut state = self
             .inner
             .state
@@ -104,7 +104,7 @@ impl LifecycleCoordinator {
             .map_err(|_| LifecycleError::Poisoned)?;
 
         while state.migration_active {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(LifecycleError::TimedOut);
             }
@@ -123,7 +123,7 @@ impl LifecycleCoordinator {
         state.migration_active = true;
 
         while state.active_connections != 0 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 state.migration_active = false;
                 self.inner.changed.notify_all();
