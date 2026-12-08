@@ -286,7 +286,14 @@ mod tests {
                  INSERT INTO memories(content) VALUES ('private note'), ('second note');
                  CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
                  INSERT INTO app_settings(key, value) VALUES ('theme', 'dark');
-                 CREATE INDEX memories_content_idx ON memories(content);",
+                 CREATE INDEX memories_content_idx ON memories(content);
+                 CREATE TABLE migration_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, memory_id INTEGER NOT NULL);
+                 CREATE TRIGGER memories_audit AFTER INSERT ON memories
+                   BEGIN INSERT INTO migration_audit(memory_id) VALUES (NEW.id); END;
+                 CREATE VIEW memory_count AS SELECT count(*) AS total FROM memories;
+                 INSERT INTO memories(content) VALUES ('temporary row');
+                 DELETE FROM memories WHERE content='temporary row';
+                 INSERT INTO app_settings(key, value) VALUES ('binary', X'00FF10');",
             )
             .expect("populate plaintext source");
         drop(source);
@@ -320,6 +327,27 @@ mod tests {
             )
             .expect("read migrated setting");
         assert_eq!(setting, "dark");
+        let binary: Vec<u8> = encrypted
+            .query_row(
+                "SELECT value FROM app_settings WHERE key='binary'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read migrated binary setting");
+        assert_eq!(binary, vec![0x00, 0xFF, 0x10]);
+        let view_count: i64 = encrypted
+            .query_row("SELECT total FROM memory_count", [], |row| row.get(0))
+            .expect("read migrated view");
+        assert_eq!(view_count, 2);
+        encrypted
+            .execute("INSERT INTO memories(content) VALUES ('after migration')", [])
+            .expect("insert after migration");
+        let next_id: i64 = encrypted.last_insert_rowid();
+        assert_eq!(next_id, 4, "AUTOINCREMENT sequence must be preserved");
+        let audit_count: i64 = encrypted
+            .query_row("SELECT count(*) FROM migration_audit", [], |row| row.get(0))
+            .expect("read migrated trigger output");
+        assert_eq!(audit_count, 3, "trigger must remain functional");
         drop(encrypted);
 
         let staged_bytes = fs::read(&staged).expect("read encrypted staging file");
