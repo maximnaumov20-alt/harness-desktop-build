@@ -8006,8 +8006,8 @@ mod github_integration {
 
 #[tauri::command]
 fn remote_api_generate_token(app: tauri::AppHandle) -> Result<String, String> {
-    let (verifier, token) = remote_api::RemoteApiToken::generate()
-        .map_err(|error| error.to_string())?;
+    let (verifier, token) =
+        remote_api::RemoteApiToken::generate().map_err(|error| error.to_string())?;
     let digest = verifier.digest_hex();
     let db = open_memory_db(&app)?;
     db.execute(
