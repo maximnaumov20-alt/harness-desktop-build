@@ -126,6 +126,65 @@ impl ApiContractError {
     }
 }
 
+
+/// In-memory verifier for a single remote API bearer token.
+///
+/// The plaintext token is returned only once by `generate`; callers must
+/// persist it using the Windows secure-storage layer. This type stores only
+/// its SHA-256 digest and never formats the secret in Debug output.
+#[derive(Clone)]
+pub struct RemoteApiToken {
+    digest: [u8; 32],
+}
+
+impl std::fmt::Debug for RemoteApiToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RemoteApiToken")
+            .field("digest", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl RemoteApiToken {
+    /// Generate a cryptographically random 256-bit bearer token.
+    ///
+    /// The returned string must be shown or stored securely exactly once.
+    pub fn generate() -> Result<(Self, String), &'static str> {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).map_err(|_| "operating-system random generator failed")?;
+        let token = bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let digest = Sha256::digest(token.as_bytes()).into();
+        Ok((Self { digest }, token))
+    }
+
+    /// Build a verifier from an existing 64-character hexadecimal token.
+    pub fn from_token(token: &str) -> Result<Self, &'static str> {
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("remote API token must be 32 bytes encoded as hexadecimal");
+        }
+        Ok(Self {
+            digest: Sha256::digest(token.as_bytes()).into(),
+        })
+    }
+
+    /// Verify a presented bearer token without comparing secret strings.
+    pub fn verify(&self, candidate: &str) -> bool {
+        if candidate.len() != 64 || !candidate.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return false;
+        }
+        let candidate_digest: [u8; 32] = Sha256::digest(candidate.as_bytes()).into();
+        self.digest
+            .iter()
+            .zip(candidate_digest.iter())
+            .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
+            == 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
