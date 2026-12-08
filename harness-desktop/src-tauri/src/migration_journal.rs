@@ -441,11 +441,12 @@ fn validate_single_link(file: &File) -> Result<(), JournalError> {
     let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: the output structure is writable and the handle remains valid
     // because the borrowed File owns it for the duration of this call.
-    let succeeded = unsafe {
-        GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information)
-    };
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) };
     if succeeded == 0 {
-        return Err(JournalError::Io(std::io::Error::last_os_error().to_string()));
+        return Err(JournalError::Io(
+            std::io::Error::last_os_error().to_string(),
+        ));
     }
     if information.nNumberOfLinks != 1 {
         return Err(JournalError::InvalidPath(
