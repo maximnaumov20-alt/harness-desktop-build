@@ -100,8 +100,8 @@ impl Drop for DatabaseFileLock {
             let _ = UnlockFileEx(
                 self.file.as_raw_handle() as HANDLE,
                 0,
-                LOCK_RANGE_LOW,
-                LOCK_RANGE_HIGH,
+                LOCK_RANGE_LENGTH_LOW,
+                LOCK_RANGE_LENGTH_HIGH,
                 &mut self.overlapped,
             );
         }
