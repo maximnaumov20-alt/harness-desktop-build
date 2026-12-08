@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - main
+      - import/harness-desktop-source
     paths:
       - "harness-desktop/**"
       - ".github/workflows/harness-checks.yml"
