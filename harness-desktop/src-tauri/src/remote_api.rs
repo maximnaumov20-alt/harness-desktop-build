@@ -171,6 +171,25 @@ impl RemoteApiToken {
         })
     }
 
+    /// Restore a verifier from its persisted SHA-256 digest (hexadecimal).
+    pub fn from_digest_hex(encoded: &str) -> Result<Self, &'static str> {
+        if encoded.len() != 64 || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("remote API token digest must be 32 bytes encoded as hexadecimal");
+        }
+        let mut digest = [0_u8; 32];
+        for (index, pair) in encoded.as_bytes().chunks_exact(2).enumerate() {
+            let high = (pair[0] as char).to_digit(16).ok_or("invalid digest")?;
+            let low = (pair[1] as char).to_digit(16).ok_or("invalid digest")?;
+            digest[index] = ((high << 4) | low) as u8;
+        }
+        Ok(Self { digest })
+    }
+
+    /// Export only the one-way digest for local persistence.
+    pub fn digest_hex(&self) -> String {
+        self.digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     /// Verify a presented bearer token without comparing secret strings.
     pub fn verify(&self, candidate: &str) -> bool {
         if candidate.len() != 64 || !candidate.bytes().all(|byte| byte.is_ascii_hexdigit()) {
