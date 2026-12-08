@@ -3,6 +3,7 @@ pub mod agent;
 pub mod database_file_lock;
 pub mod database_lifecycle;
 pub mod migration_journal;
+pub mod migration_recovery;
 pub mod permission_gate;
 #[cfg(windows)]
 pub mod secure_storage;
