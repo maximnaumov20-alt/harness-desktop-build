@@ -362,7 +362,9 @@ pub struct LockedMigrationJournal {
 
 #[cfg(windows)]
 impl LockedMigrationJournal {
-    fn acquire_lock(path: &Path) -> Result<crate::database_file_lock::DatabaseFileLock, JournalError> {
+    fn acquire_lock(
+        path: &Path,
+    ) -> Result<crate::database_file_lock::DatabaseFileLock, JournalError> {
         use crate::database_file_lock::{DatabaseFileLock, LockMode};
         use std::time::Duration;
 
@@ -381,7 +383,10 @@ impl LockedMigrationJournal {
         let path = path.as_ref();
         let lock = Self::acquire_lock(path)?;
         let journal = MigrationJournal::create(path)?;
-        Ok(Self { journal, _lock: lock })
+        Ok(Self {
+            journal,
+            _lock: lock,
+        })
     }
 
     /// Open, validate and if necessary truncate a torn tail under an exclusive lock.
@@ -389,7 +394,10 @@ impl LockedMigrationJournal {
         let path = path.as_ref();
         let lock = Self::acquire_lock(path)?;
         let journal = MigrationJournal::open(path)?;
-        Ok(Self { journal, _lock: lock })
+        Ok(Self {
+            journal,
+            _lock: lock,
+        })
     }
 
     pub fn current(&self) -> &MigrationJournalRecord {
@@ -564,10 +572,8 @@ mod tests {
         use crate::database_file_lock::{DatabaseFileLock, LockMode};
         let mut lock_path = path.as_os_str().to_os_string();
         lock_path.push(".lock");
-        let probe = DatabaseFileLock::try_acquire(
-            std::path::PathBuf::from(lock_path),
-            LockMode::Exclusive,
-        );
+        let probe =
+            DatabaseFileLock::try_acquire(std::path::PathBuf::from(lock_path), LockMode::Exclusive);
         match probe {
             Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
             Ok(_guard) => panic!("exclusive journal lock was unexpectedly reentrant"),
