@@ -203,7 +203,7 @@ impl MigrationJournal {
 
         let mut previous_hash = GENESIS_HASH.to_string();
         let mut expected_sequence = 0_u64;
-        let mut previous_phase = None;
+        let mut previous_phase: Option<MigrationPhase> = None;
         let mut current = None;
 
         for line in bytes
