@@ -179,8 +179,17 @@ impl MigrationJournal {
         }
 
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|error| JournalError::Io(error.to_string()))?;
+        {
+            let mut bounded_reader = (&mut file).take(MAX_JOURNAL_BYTES + 1);
+            bounded_reader
+                .read_to_end(&mut bytes)
+                .map_err(|error| JournalError::Io(error.to_string()))?;
+        }
+        if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+            return Err(JournalError::Corrupt(format!(
+                "размер журнала превышает лимит {MAX_JOURNAL_BYTES} байт"
+            )));
+        }
         let complete_length = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
