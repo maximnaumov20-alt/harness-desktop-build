@@ -9,6 +9,7 @@ use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -49,6 +50,38 @@ impl DatabaseFileLock {
     /// Attempts to acquire the requested lock without waiting.
     pub fn try_acquire(path: impl AsRef<Path>, mode: LockMode) -> io::Result<Self> {
         Self::acquire_inner(path.as_ref(), mode, true)
+    }
+
+    /// Attempts acquisition until the timeout expires.
+    ///
+    /// This bounded polling form avoids an indefinitely blocked Win32 call.
+    /// It is synchronous and should not be called directly from an async
+    /// executor thread.
+    pub fn acquire_timeout(
+        path: impl AsRef<Path>,
+        mode: LockMode,
+        timeout: Duration,
+    ) -> io::Result<Self> {
+        let path = path.as_ref();
+        let deadline = Instant::now() + timeout;
+        loop {
+            match Self::acquire_inner(path, mode, true) {
+                Ok(guard) => return Ok(guard),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "timed out waiting for database lock",
+                        ));
+                    }
+                    std::thread::sleep(
+                        Duration::from_millis(10).min(deadline.saturating_duration_since(now)),
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     fn validate_lock_file(file: &File) -> io::Result<()> {
@@ -165,6 +198,23 @@ mod tests {
         assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
+    }
+
+    #[test]
+    fn timed_acquire_returns_after_deadline_when_lock_is_held() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let _exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
+
+        let started = std::time::Instant::now();
+        let result = DatabaseFileLock::acquire_timeout(
+            &path,
+            LockMode::Shared,
+            Duration::from_millis(60),
+        );
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
