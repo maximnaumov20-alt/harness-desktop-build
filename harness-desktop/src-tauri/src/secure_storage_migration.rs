@@ -378,6 +378,43 @@ mod tests {
     }
 
     #[test]
+    fn plaintext_export_removes_reserved_staging_file_when_integrity_check_fails() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let source_path = directory.path().join("truncated.sqlite3");
+        let staging_path = directory.path().join("truncated.sqlite3.migrating");
+
+        // A valid SQLite magic header is not sufficient: the database body is truncated.
+        fs::write(&source_path, SQLITE_HEADER).expect("write truncated SQLite header");
+        let key = SecretKey::from_bytes([0x64; 32]);
+
+        assert!(export_plaintext_to_encrypted_staging(&source_path, &staging_path, &key).is_err());
+        assert!(
+            !staging_path.exists(),
+            "failed migration must remove its reserved staging file"
+        );
+        assert!(!sidecar_path(&staging_path, "-wal").exists());
+        assert!(!sidecar_path(&staging_path, "-shm").exists());
+        assert!(!sidecar_path(&staging_path, "-journal").exists());
+        assert_eq!(
+            fs::read(&source_path).expect("source remains readable"),
+            SQLITE_HEADER,
+            "failed migration must not modify the source"
+        );
+    }
+
+    #[test]
+    fn plaintext_export_rejects_directory_as_source_without_creating_staging() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let source_path = directory.path().join("source-directory");
+        let staging_path = directory.path().join("target.migrating");
+        fs::create_dir(&source_path).expect("create source directory");
+
+        let key = SecretKey::from_bytes([0x65; 32]);
+        assert!(export_plaintext_to_encrypted_staging(&source_path, &staging_path, &key).is_err());
+        assert!(!staging_path.exists());
+    }
+
+    #[test]
     fn plaintext_export_rejects_non_sqlite_input() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let source_path = directory.path().join("not-a-database.bin");
