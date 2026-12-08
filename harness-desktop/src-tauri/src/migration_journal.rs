@@ -445,6 +445,34 @@ mod tests {
     }
 
     #[test]
+    fn journal_does_not_truncate_torn_tail_when_committed_prefix_is_corrupt() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("migration.journal");
+        let journal = MigrationJournal::create(&path).unwrap();
+        drop(journal);
+
+        let mut bytes = fs::read(&path).unwrap();
+        let index = bytes
+            .windows(b"prepared".len())
+            .position(|window| window == b"prepared")
+            .expect("prepared phase in journal");
+        bytes[index] = b'x';
+        bytes.extend_from_slice(b"{\\"sequence\\":");
+        fs::write(&path, &bytes).unwrap();
+
+        let before = fs::read(&path).unwrap();
+        assert!(matches!(
+            MigrationJournal::open(&path),
+            Err(JournalError::Corrupt(_))
+        ));
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "opening a corrupt journal must not mutate its bytes"
+        );
+    }
+
+    #[test]
     fn recovery_required_can_be_resolved_to_a_verified_terminal_state() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("migration.journal");
