@@ -290,10 +290,12 @@ pub fn prepare_encrypted_migration(
     use crate::database_file_lock::{DatabaseFileLock, LockMode};
 
     let source_path = source_path.as_ref();
-    let _exclusive_lock =
-        DatabaseFileLock::acquire_timeout(lock_path, LockMode::Exclusive, lock_timeout).map_err(
-            |error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"),
-        )?;
+    let _exclusive_lock = DatabaseFileLock::acquire_timeout(
+        lock_path,
+        LockMode::Exclusive,
+        lock_timeout,
+    )
+    .map_err(|error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"))?;
 
     let backup_path = create_verified_plaintext_backup(source_path)?;
     let staging_path = export_plaintext_to_encrypted_staging(source_path, staging_path, key)
