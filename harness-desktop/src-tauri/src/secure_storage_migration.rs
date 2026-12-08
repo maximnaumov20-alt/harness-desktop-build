@@ -96,10 +96,7 @@ fn database_snapshot(connection: &Connection, schema: &str) -> Result<DatabaseSn
 
     let mut table_rows = Vec::with_capacity(table_names.len());
     for name in table_names {
-        let query = format!(
-            "SELECT count(*) FROM {schema}.{}",
-            quote_identifier(&name)
-        );
+        let query = format!("SELECT count(*) FROM {schema}.{}", quote_identifier(&name));
         let count = connection
             .query_row(&query, [], |row| row.get::<_, i64>(0))
             .map_err(|error| format!("Не удалось проверить таблицу {schema}.{name}: {error}"))?;
@@ -123,10 +120,7 @@ fn check_quick_integrity(connection: &Connection, schema: &str) -> Result<(), St
     Ok(())
 }
 
-fn apply_attached_database_key(
-    connection: &Connection,
-    key: &SecretKey,
-) -> Result<(), String> {
+fn apply_attached_database_key(connection: &Connection, key: &SecretKey) -> Result<(), String> {
     // SAFETY: the connection stays alive and the static database name is NUL-terminated.
     let handle = unsafe { connection.handle() };
     // SAFETY: SQLCipher is enabled; key bytes and database name remain valid for this call.
@@ -250,8 +244,7 @@ pub fn export_plaintext_to_encrypted_staging(
         let encrypted_snapshot = database_snapshot(&encrypted, "main")?;
         if source_snapshot != encrypted_snapshot {
             return Err(
-                "Проверка staging-базы не совпала со snapshot исходной схемы и таблиц"
-                    .to_string(),
+                "Проверка staging-базы не совпала со snapshot исходной схемы и таблиц".to_string(),
             );
         }
         drop(encrypted);
@@ -308,7 +301,10 @@ mod tests {
         assert!(staged.exists());
 
         let after = fs::read(&source_path).expect("read source after export");
-        assert_eq!(original, after, "source file must remain byte-for-byte unchanged");
+        assert_eq!(
+            original, after,
+            "source file must remain byte-for-byte unchanged"
+        );
 
         let encrypted =
             open_encrypted_connection(&staged, &key).expect("open encrypted staging database");
