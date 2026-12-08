@@ -106,14 +106,25 @@ pub fn decide_recovery(snapshot: RecoverySnapshot) -> RecoveryDecision {
             }
         }
         P::RolledBack => {
-            if production == A::VerifiedPlaintext {
+            // A terminal journal phase is not enough by itself: all retained
+            // artifacts must still match the completed rollback layout.
+            if production == A::VerifiedPlaintext
+                && backup == A::VerifiedPlaintext
+                && matches!(staging, A::Missing | A::VerifiedEncrypted)
+            {
                 D::RollbackComplete
             } else {
                 D::RequireManualIntervention
             }
         }
         P::Aborted => {
-            if production == A::VerifiedPlaintext {
+            // Aborted is only valid before cutover. Require the same verified
+            // plaintext baseline as Prepared; do not infer safety from the
+            // production file's header alone.
+            if production == A::VerifiedPlaintext
+                && backup == A::VerifiedPlaintext
+                && matches!(staging, A::Missing | A::VerifiedEncrypted)
+            {
                 D::SafeToAbortBeforeCutover
             } else {
                 D::RequireManualIntervention
@@ -263,26 +274,58 @@ mod tests {
     }
 
     #[test]
-    fn unknown_or_invalid_artifacts_always_escalate() {
+    fn unknown_or_invalid_artifacts_always_escalate_in_every_position() {
+        let phases = [
+            MigrationPhase::Prepared,
+            MigrationPhase::CutoverStarted,
+            MigrationPhase::Switched,
+            MigrationPhase::Verified,
+            MigrationPhase::RollbackStarted,
+            MigrationPhase::RolledBack,
+            MigrationPhase::Aborted,
+            MigrationPhase::RecoveryRequired,
+        ];
         for status in [ArtifactStatus::Unknown, ArtifactStatus::Invalid] {
-            for phase in [
-                MigrationPhase::Prepared,
-                MigrationPhase::CutoverStarted,
-                MigrationPhase::Switched,
-                MigrationPhase::Verified,
-                MigrationPhase::RollbackStarted,
-                MigrationPhase::RolledBack,
-                MigrationPhase::Aborted,
-                MigrationPhase::RecoveryRequired,
+            for phase in phases {
+                for position in 0..3 {
+                    let mut artifacts = [
+                        ArtifactStatus::VerifiedPlaintext,
+                        ArtifactStatus::VerifiedPlaintext,
+                        ArtifactStatus::Missing,
+                    ];
+                    artifacts[position] = status;
+                    assert_eq!(
+                        decide_recovery(snapshot(
+                            phase,
+                            artifacts[0],
+                            artifacts[1],
+                            artifacts[2],
+                        )),
+                        RecoveryDecision::RequireManualIntervention,
+                        "phase {phase:?}, artifact position {position}, status {status:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_phases_reject_inconsistent_backup_or_staging() {
+        for phase in [MigrationPhase::RolledBack, MigrationPhase::Aborted] {
+            for (backup, staging) in [
+                (ArtifactStatus::Missing, ArtifactStatus::Missing),
+                (ArtifactStatus::VerifiedEncrypted, ArtifactStatus::Missing),
+                (ArtifactStatus::VerifiedPlaintext, ArtifactStatus::VerifiedPlaintext),
             ] {
                 assert_eq!(
                     decide_recovery(snapshot(
                         phase,
                         ArtifactStatus::VerifiedPlaintext,
-                        status,
-                        ArtifactStatus::Missing,
+                        backup,
+                        staging,
                     )),
-                    RecoveryDecision::RequireManualIntervention
+                    RecoveryDecision::RequireManualIntervention,
+                    "phase {phase:?}, backup {backup:?}, staging {staging:?}"
                 );
             }
         }
