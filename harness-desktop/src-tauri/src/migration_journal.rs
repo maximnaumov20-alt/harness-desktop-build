@@ -427,10 +427,10 @@ mod tests {
 
         let mut bytes = fs::read(&path).unwrap();
         let index = bytes
-            .iter()
-            .position(|byte| *byte == b'P')
-            .expect("Prepared phase in journal");
-        bytes[index] = b'X';
+            .windows(b"prepared".len())
+            .position(|window| window == b"prepared")
+            .expect("prepared phase in journal");
+        bytes[index] = b'x';
         fs::write(&path, bytes).unwrap();
 
         assert!(matches!(
