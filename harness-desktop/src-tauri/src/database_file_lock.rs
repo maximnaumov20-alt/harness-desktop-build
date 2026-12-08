@@ -309,6 +309,7 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let _parent_lock = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--ignored")
             .arg("--exact")
             .arg("tests::child_process_lock_probe")
             .arg("--nocapture")
