@@ -20,7 +20,6 @@ impl SecretKey {
     fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(Zeroizing::new(bytes))
     }
-}
 
     pub(crate) fn as_bytes(&self) -> &[u8; KEY_LEN] {
         &self.0
