@@ -347,6 +347,24 @@ mod tests {
             .expect("insert after migration");
         let next_id: i64 = encrypted.last_insert_rowid();
         assert_eq!(next_id, 4, "AUTOINCREMENT sequence must be preserved");
+        let sequence: i64 = encrypted
+            .query_row(
+                "SELECT seq FROM sqlite_sequence WHERE name='memories'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read migrated AUTOINCREMENT sequence");
+        assert_eq!(sequence, 4, "sqlite_sequence must advance with the inserted row");
+
+        let trigger_count: i64 = encrypted
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='memories_audit'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("verify migrated trigger definition");
+        assert_eq!(trigger_count, 1, "trigger definition must be preserved");
+
         let audit_count: i64 = encrypted
             .query_row("SELECT count(*) FROM migration_audit", [], |row| row.get(0))
             .expect("read migrated trigger output");
