@@ -352,6 +352,59 @@ impl MigrationJournal {
     }
 }
 
+/// Windows journal handle that keeps an exclusive cross-process lock for its
+/// entire lifetime. The lock file is persistent and must never be deleted.
+#[cfg(windows)]
+pub struct LockedMigrationJournal {
+    journal: MigrationJournal,
+    _lock: crate::database_file_lock::DatabaseFileLock,
+}
+
+#[cfg(windows)]
+impl LockedMigrationJournal {
+    fn acquire_lock(path: &Path) -> Result<crate::database_file_lock::DatabaseFileLock, JournalError> {
+        use crate::database_file_lock::{DatabaseFileLock, LockMode};
+        use std::time::Duration;
+
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        DatabaseFileLock::acquire_timeout(
+            PathBuf::from(lock_path),
+            LockMode::Exclusive,
+            Duration::from_secs(10),
+        )
+        .map_err(|error| JournalError::Io(format!("не удалось заблокировать журнал: {error}")))
+    }
+
+    /// Create a journal while excluding every cooperating process using this path.
+    pub fn create(path: impl AsRef<Path>) -> Result<Self, JournalError> {
+        let path = path.as_ref();
+        let lock = Self::acquire_lock(path)?;
+        let journal = MigrationJournal::create(path)?;
+        Ok(Self { journal, _lock: lock })
+    }
+
+    /// Open, validate and if necessary truncate a torn tail under an exclusive lock.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, JournalError> {
+        let path = path.as_ref();
+        let lock = Self::acquire_lock(path)?;
+        let journal = MigrationJournal::open(path)?;
+        Ok(Self { journal, _lock: lock })
+    }
+
+    pub fn current(&self) -> &MigrationJournalRecord {
+        self.journal.current()
+    }
+
+    pub fn path(&self) -> &Path {
+        self.journal.path()
+    }
+
+    pub fn transition(&mut self, next: MigrationPhase) -> Result<(), JournalError> {
+        self.journal.transition(next)
+    }
+}
+
 fn hash_record(
     version: u32,
     sequence: u64,
@@ -494,6 +547,27 @@ mod tests {
         assert!(!journal.current().phase.is_terminal());
         journal.transition(MigrationPhase::Verified).unwrap();
         assert!(journal.current().phase.is_terminal());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_journal_holds_exclusive_lock_until_drop() {
+        use super::LockedMigrationJournal;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("migration.journal");
+        let mut journal = LockedMigrationJournal::create(&path).unwrap();
+        journal.transition(MigrationPhase::CutoverStarted).unwrap();
+
+        // A second exclusive acquisition cannot open the same journal while
+        // the first handle is alive. The underlying lock primitive is tested
+        // separately for cross-process behavior.
+        let second = LockedMigrationJournal::open(&path);
+        assert!(matches!(second, Err(JournalError::Io(_))));
+
+        drop(journal);
+        let reopened = LockedMigrationJournal::open(&path).unwrap();
+        assert_eq!(reopened.current().phase, MigrationPhase::CutoverStarted);
     }
 
     #[test]
