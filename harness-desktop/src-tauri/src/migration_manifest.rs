@@ -69,13 +69,18 @@ pub enum ManifestError {
 impl std::fmt::Display for ManifestError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidVersion(version) => write!(formatter, "неподдерживаемая версия manifest: {version}"),
+            Self::InvalidVersion(version) => {
+                write!(formatter, "неподдерживаемая версия manifest: {version}")
+            }
             Self::InvalidMigrationId => formatter.write_str("некорректный идентификатор миграции"),
             Self::InvalidArtifactRole => formatter.write_str("неверная роль артефакта миграции"),
             Self::InvalidPath(path) => write!(formatter, "некорректный путь артефакта: {path}"),
-            Self::DuplicatePath => formatter.write_str("пути артефактов миграции должны различаться"),
+            Self::DuplicatePath => {
+                formatter.write_str("пути артефактов миграции должны различаться")
+            }
             Self::InvalidLength => formatter.write_str("пустой или недопустимый размер артефакта"),
-            Self::InvalidHash => formatter.write_str("контрольная сумма должна содержать 64 hex-символа в нижнем регистре"),
+            Self::InvalidHash => formatter
+                .write_str("контрольная сумма должна содержать 64 hex-символа в нижнем регистре"),
             Self::DigestMismatch => formatter.write_str("контрольная сумма manifest не совпадает"),
             Self::TooLarge => formatter.write_str("размер manifest превышает допустимый предел"),
             Self::Encoding(error) => write!(formatter, "ошибка кодирования manifest: {error}"),
@@ -116,8 +121,8 @@ impl MigrationManifest {
     /// Encode a validated manifest. The result is bounded for safe startup parsing.
     pub fn to_bytes(&self) -> Result<Vec<u8>, ManifestError> {
         self.validate()?;
-        let bytes = serde_json::to_vec(self)
-            .map_err(|error| ManifestError::Encoding(error.to_string()))?;
+        let bytes =
+            serde_json::to_vec(self).map_err(|error| ManifestError::Encoding(error.to_string()))?;
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(ManifestError::TooLarge);
         }
@@ -238,9 +243,21 @@ mod tests {
     fn manifest() -> MigrationManifest {
         MigrationManifest::new(
             "0123456789abcdef0123456789abcdef".to_string(),
-            artifact(ArtifactRole::PlaintextSource, "C:/Harness/db.sqlite", b"source"),
-            artifact(ArtifactRole::PlaintextBackup, "C:/Harness/db.backup", b"backup"),
-            artifact(ArtifactRole::EncryptedStaging, "C:/Harness/db.staging", b"ciphertext"),
+            artifact(
+                ArtifactRole::PlaintextSource,
+                "C:/Harness/db.sqlite",
+                b"source",
+            ),
+            artifact(
+                ArtifactRole::PlaintextBackup,
+                "C:/Harness/db.backup",
+                b"backup",
+            ),
+            artifact(
+                ArtifactRole::EncryptedStaging,
+                "C:/Harness/db.staging",
+                b"ciphertext",
+            ),
         )
         .expect("valid manifest")
     }
@@ -285,7 +302,10 @@ mod tests {
     fn artifact_paths_must_be_absolute_and_unique() {
         let mut value = manifest();
         value.source.canonical_path = "relative/db.sqlite".to_string();
-        assert!(matches!(value.validate(), Err(ManifestError::InvalidPath(_))));
+        assert!(matches!(
+            value.validate(),
+            Err(ManifestError::InvalidPath(_))
+        ));
 
         let mut value = manifest();
         value.backup.canonical_path = value.source.canonical_path.clone();
