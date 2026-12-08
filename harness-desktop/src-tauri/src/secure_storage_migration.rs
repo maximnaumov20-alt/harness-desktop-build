@@ -340,7 +340,10 @@ mod tests {
             .expect("read migrated view");
         assert_eq!(view_count, 2);
         encrypted
-            .execute("INSERT INTO memories(content) VALUES ('after migration')", [])
+            .execute(
+                "INSERT INTO memories(content) VALUES ('after migration')",
+                [],
+            )
             .expect("insert after migration");
         let next_id: i64 = encrypted.last_insert_rowid();
         assert_eq!(next_id, 4, "AUTOINCREMENT sequence must be preserved");
