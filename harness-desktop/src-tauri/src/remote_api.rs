@@ -106,9 +106,18 @@ impl ApiContractError {
         let (code, message) = match self {
             Self::UnsupportedVersion => ("unsupported_version", "Unsupported API version"),
             Self::InvalidRequestId => ("invalid_request_id", "Request ID is invalid"),
-            Self::InvalidPrompt => ("invalid_prompt", "Prompt is empty or exceeds the size limit"),
-            Self::HistoryTooLarge => ("history_too_large", "Chat history exceeds configured limits"),
-            Self::InvalidHistoryRole => ("invalid_history_role", "Chat history contains an unsupported role"),
+            Self::InvalidPrompt => (
+                "invalid_prompt",
+                "Prompt is empty or exceeds the size limit",
+            ),
+            Self::HistoryTooLarge => (
+                "history_too_large",
+                "Chat history exceeds configured limits",
+            ),
+            Self::InvalidHistoryRole => (
+                "invalid_history_role",
+                "Chat history contains an unsupported role",
+            ),
         };
         ApiError {
             code: code.to_owned(),
@@ -142,7 +151,10 @@ mod tests {
     fn rejects_unsupported_api_version() {
         let mut request = valid_request();
         request.api_version = API_VERSION + 1;
-        assert_eq!(request.validate(), Err(ApiContractError::UnsupportedVersion));
+        assert_eq!(
+            request.validate(),
+            Err(ApiContractError::UnsupportedVersion)
+        );
     }
 
     #[test]
@@ -166,7 +178,10 @@ mod tests {
     fn rejects_unsupported_history_roles() {
         let mut request = valid_request();
         request.history[0].role = "system".into();
-        assert_eq!(request.validate(), Err(ApiContractError::InvalidHistoryRole));
+        assert_eq!(
+            request.validate(),
+            Err(ApiContractError::InvalidHistoryRole)
+        );
     }
 
     #[test]
@@ -201,8 +216,7 @@ mod tests {
     fn request_contract_roundtrips() {
         let request = valid_request();
         let encoded = serde_json::to_vec(&request).expect("request serializes");
-        let decoded: ChatRequest =
-            serde_json::from_slice(&encoded).expect("request deserializes");
+        let decoded: ChatRequest = serde_json::from_slice(&encoded).expect("request deserializes");
         assert_eq!(decoded, request);
     }
 }
