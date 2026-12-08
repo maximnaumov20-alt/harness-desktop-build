@@ -457,7 +457,7 @@ mod tests {
             .position(|window| window == b"prepared")
             .expect("prepared phase in journal");
         bytes[index] = b'x';
-        bytes.extend_from_slice(b"{\\"sequence\\":");
+        bytes.extend_from_slice(b"{\"sequence\":");
         fs::write(&path, &bytes).unwrap();
 
         let before = fs::read(&path).unwrap();
