@@ -1,9 +1,15 @@
 use rusqlite::Connection;
 use std::ffi::{c_char, c_void};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
+use windows_sys::Win32::Foundation::{GetLastError, LocalFree, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+};
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB,
 };
@@ -12,6 +18,64 @@ use zeroize::{Zeroize, Zeroizing};
 const KEY_LEN: usize = 32;
 const MAX_PROTECTED_KEY_BLOB: usize = 64 * 1024;
 const DPAPI_FILE_NAME: &str = "harness-storage-key.dpapi";
+
+/// Opens and validates the final DPAPI file component through one handle.
+/// Parent-directory trust is a separate responsibility of application startup.
+fn read_protected_key_file(path: &Path) -> Result<Vec<u8>, std::io::Error> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "DPAPI key path must be a regular file",
+        ));
+    }
+    if metadata.len() > MAX_PROTECTED_KEY_BLOB as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "DPAPI key file exceeds the maximum permitted size",
+        ));
+    }
+
+    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the output structure is writable and the opened file handle is valid.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
+        == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "DPAPI key path must not be a reparse point or directory",
+        ));
+    }
+    if information.nNumberOfLinks != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "DPAPI key file must have exactly one hard link",
+        ));
+    }
+
+    // Read through the validated handle and cap allocation even if the file
+    // grows after metadata inspection.
+    let mut bounded = file.take((MAX_PROTECTED_KEY_BLOB + 1) as u64);
+    let mut contents = Vec::with_capacity(metadata.len() as usize);
+    bounded.read_to_end(&mut contents)?;
+    if contents.is_empty() || contents.len() > MAX_PROTECTED_KEY_BLOB {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "DPAPI key file has an invalid size",
+        ));
+    }
+    Ok(contents)
+}
 
 /// A process-local SQLCipher key. Its bytes are cleared when dropped.
 pub struct SecretKey(Zeroizing<[u8; KEY_LEN]>);
@@ -39,7 +103,7 @@ impl DpapiKeyStore {
     }
 
     pub fn load_or_create(&self) -> Result<SecretKey, String> {
-        match fs::read(&self.path) {
+        match read_protected_key_file(&self.path) {
             Ok(blob) => return unprotect_key(&blob),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -57,7 +121,7 @@ impl DpapiKeyStore {
 
         let protected = protect_key(&key)?;
         self.persist_if_absent(&protected)?;
-        let stored = fs::read(&self.path)
+        let stored = read_protected_key_file(&self.path)
             .map_err(|error| format!("Не удалось проверить сохранённый ключ: {error}"))?;
         unprotect_key(&stored)
     }
@@ -250,6 +314,36 @@ pub fn open_encrypted_connection(
 mod tests {
     use super::*;
     use std::fs;
+
+
+    #[test]
+    fn oversized_dpapi_file_is_rejected_before_full_read() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join(DPAPI_FILE_NAME);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("create oversized file");
+        file.set_len((MAX_PROTECTED_KEY_BLOB + 1) as u64)
+            .expect("extend oversized file");
+
+        let error = read_protected_key_file(&path).expect_err("oversized file must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn multiply_linked_dpapi_file_is_rejected() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join(DPAPI_FILE_NAME);
+        let alias = directory.path().join("key-alias.dpapi");
+        fs::write(&path, [0x5a; 32]).expect("write test key blob");
+        fs::hard_link(&path, &alias).expect("create hard link");
+
+        let error = read_protected_key_file(&path)
+            .expect_err("multiply-linked DPAPI file must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn dpapi_key_is_persisted_and_reopened_for_the_same_user() {
