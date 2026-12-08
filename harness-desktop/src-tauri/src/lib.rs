@@ -346,15 +346,48 @@ fn backfill_legacy_medical_flags(db: &mut Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn open_memory_db(app: &tauri::AppHandle) -> Result<Connection, String> {
+/// SQLite connection that retains the cross-process database lock for its
+/// entire lifetime. Field order is intentional: the connection is dropped
+/// before the lock guard releases the shared lock.
+struct ManagedConnection {
+    connection: Connection,
+    #[cfg(windows)]
+    _lock: database_file_lock::DatabaseFileLock,
+}
+
+impl std::ops::Deref for ManagedConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.connection
+    }
+}
+
+impl std::ops::DerefMut for ManagedConnection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.connection
+    }
+}
+
+fn open_memory_db(app: &tauri::AppHandle) -> Result<ManagedConnection, String> {
     let mut dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Не удалось определить папку данных: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку данных: {e}"))?;
     dir.push("harness-memory.sqlite3");
+    #[cfg(windows)]
+    let database_lock = {
+        let lock_path = dir.with_file_name("harness-memory.sqlite3.lock");
+        database_file_lock::DatabaseFileLock::acquire_timeout(
+            lock_path,
+            database_file_lock::LockMode::Shared,
+            std::time::Duration::from_secs(10),
+        )
+        .map_err(|e| format!("Не удалось получить блокировку базы памяти: {e}"))?
+    };
     let mut db =
-        Connection::open(dir).map_err(|e| format!("Не удалось открыть базу памяти: {e}"))?;
+        Connection::open(&dir).map_err(|e| format!("Не удалось открыть базу памяти: {e}"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| format!("Не удалось настроить ожидание SQLite lock: {e}"))?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL DEFAULT 'general', content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS agent_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', base_url TEXT NOT NULL, model TEXT NOT NULL, system_prompt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS model_routes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'general', priority INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS mcp_servers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, endpoint TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS workflows (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', nodes_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS workflow_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, workflow_id INTEGER NOT NULL, input TEXT NOT NULL, workspace TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', results_json TEXT NOT NULL DEFAULT '[]', events_json TEXT NOT NULL DEFAULT '[]', approved_nodes TEXT NOT NULL DEFAULT '[]', pending_node TEXT, error TEXT, priority INTEGER NOT NULL DEFAULT 0, cancel_requested INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS llama_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, binary_path TEXT NOT NULL, model_path TEXT NOT NULL, port INTEGER NOT NULL, context_size INTEGER NOT NULL, gpu_layers INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS agent_model_profiles (role TEXT PRIMARY KEY CHECK(role IN ('general','medical')), profile_id INTEGER NOT NULL, model_id TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS runtime_settings (id INTEGER PRIMARY KEY CHECK(id=1), health_interval_seconds INTEGER NOT NULL DEFAULT 3, failure_threshold INTEGER NOT NULL DEFAULT 3, startup_grace_seconds INTEGER NOT NULL DEFAULT 30, auto_recovery INTEGER NOT NULL DEFAULT 1); INSERT OR IGNORE INTO runtime_settings(id) VALUES(1); CREATE TABLE IF NOT EXISTS runtime_events (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT NOT NULL, event TEXT NOT NULL, details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS benchmark_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL, model TEXT NOT NULL, duration_ms INTEGER NOT NULL, prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER, tokens_per_second REAL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);")
@@ -402,7 +435,11 @@ fn open_memory_db(app: &tauri::AppHandle) -> Result<Connection, String> {
         "Не удалось добавить признак медицинских данных в шаблоны Workflow",
     )?;
     backfill_legacy_medical_flags(&mut db)?;
-    Ok(db)
+    Ok(ManagedConnection {
+        connection: db,
+        #[cfg(windows)]
+        _lock: database_lock,
+    })
 }
 
 fn retrieve_memories(
