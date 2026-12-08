@@ -183,7 +183,7 @@ impl MigrationJournal {
             .map_err(|error| JournalError::Io(error.to_string()))?;
         let complete_length = bytes
             .iter()
-            .rposition(|byte| *byte == b'\\n')
+            .rposition(|byte| *byte == b'\n')
             .map(|index| index + 1)
             .ok_or_else(|| JournalError::Corrupt("нет ни одной полной записи".to_string()))?;
         let has_incomplete_tail = complete_length != bytes.len();
