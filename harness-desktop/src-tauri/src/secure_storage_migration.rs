@@ -269,10 +269,163 @@ pub fn export_plaintext_to_encrypted_staging(
     Ok(staging.preserve())
 }
 
+
+/// Result of a guarded migration preparation. The plaintext source is untouched;
+/// the verified backup is retained for recovery if a later cutover fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedEncryptedMigration {
+    pub backup_path: PathBuf,
+    pub staging_path: PathBuf,
+}
+
+/// Acquire the application's exclusive database lock, checkpoint WAL, create a
+/// verified plaintext backup, and prepare an encrypted staging database.
+/// This deliberately does not replace the production database.
+pub fn prepare_encrypted_migration(
+    source_path: impl AsRef<Path>,
+    lock_path: impl AsRef<Path>,
+    staging_path: impl AsRef<Path>,
+    key: &SecretKey,
+    lock_timeout: Duration,
+) -> Result<PreparedEncryptedMigration, String> {
+    use crate::database_file_lock::{DatabaseFileLock, LockMode};
+
+    let source_path = source_path.as_ref();
+    let _exclusive_lock = DatabaseFileLock::acquire_timeout(
+        lock_path,
+        LockMode::Exclusive,
+        lock_timeout,
+    )
+    .map_err(|error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"))?;
+
+    let backup_path = create_verified_plaintext_backup(source_path)?;
+    let staging_path = export_plaintext_to_encrypted_staging(source_path, staging_path, key)
+        .map_err(|error| {
+            format!(
+                "{error}. Проверенная резервная копия сохранена: {}",
+                backup_path.display()
+            )
+        })?;
+
+    Ok(PreparedEncryptedMigration {
+        backup_path,
+        staging_path,
+    })
+}
+
+fn create_verified_plaintext_backup(source_path: &Path) -> Result<PathBuf, String> {
+    let parent = source_path
+        .parent()
+        .ok_or_else(|| "У исходной базы отсутствует родительский каталог".to_string())?;
+    let mut random = [0_u8; 12];
+    getrandom::fill(&mut random)
+        .map_err(|error| format!("Не удалось создать имя резервной копии: {error}"))?;
+    let suffix = random
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let backup_path = parent.join(format!("harness-memory-{suffix}.backup.sqlite3"));
+
+    let source = Connection::open(source_path)
+        .map_err(|error| format!("Не удалось открыть базу для резервирования: {error}"))?;
+    source
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| format!("Не удалось настроить SQLite busy timeout: {error}"))?;
+
+    let (busy, log_frames, checkpointed_frames): (i64, i64, i64) = source
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(|error| format!("Не удалось выполнить WAL checkpoint: {error}"))?;
+    if busy != 0 || (log_frames >= 0 && checkpointed_frames < log_frames) {
+        return Err(format!(
+            "WAL checkpoint не завершён: busy={busy}, log_frames={log_frames}, checkpointed_frames={checkpointed_frames}"
+        ));
+    }
+    check_quick_integrity(&source, "main")?;
+    let source_snapshot = database_snapshot(&source, "main")?;
+
+    let backup_name = backup_path
+        .to_str()
+        .ok_or_else(|| "Путь резервной копии должен быть корректным UTF-8".to_string())?;
+    if let Err(error) = source.execute("VACUUM INTO ?1", [backup_name]) {
+        let _ = fs::remove_file(&backup_path);
+        return Err(format!("Не удалось создать резервную копию SQLite: {error}"));
+    }
+    drop(source);
+
+    let verification = (|| -> Result<(), String> {
+        let backup = Connection::open(&backup_path)
+            .map_err(|error| format!("Не удалось открыть резервную копию: {error}"))?;
+        check_quick_integrity(&backup, "main")?;
+        if database_snapshot(&backup, "main")? != source_snapshot {
+            return Err("Резервная копия не совпадает со схемой и количеством строк источника".to_string());
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = verification {
+        let _ = fs::remove_file(&backup_path);
+        return Err(format!("Проверка резервной копии не пройдена: {error}"));
+    }
+    Ok(backup_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::secure_storage::SecretKey;
+
+
+    #[test]
+    fn guarded_preparation_creates_verified_backup_and_encrypted_staging() {
+        use crate::database_file_lock::{DatabaseFileLock, LockMode};
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let source_path = directory.path().join("harness-memory.sqlite3");
+        let lock_path = directory.path().join("harness-memory.sqlite3.lock");
+        let staging_path = directory.path().join("harness-memory.sqlite3.migrating");
+        let source = Connection::open(&source_path).expect("create source");
+        source
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE memories(id INTEGER PRIMARY KEY, content TEXT NOT NULL);
+                 INSERT INTO memories VALUES(1, 'kept'), (2, 'also kept');",
+            )
+            .expect("populate source in WAL mode");
+        drop(source);
+
+        let shared = DatabaseFileLock::acquire(&lock_path, LockMode::Shared)
+            .expect("acquire application shared lock");
+        assert!(prepare_encrypted_migration(
+            &source_path,
+            &lock_path,
+            &staging_path,
+            &SecretKey::from_bytes([0x71; 32]),
+            Duration::from_millis(20),
+        )
+        .is_err());
+        drop(shared);
+
+        let prepared = prepare_encrypted_migration(
+            &source_path,
+            &lock_path,
+            &staging_path,
+            &SecretKey::from_bytes([0x71; 32]),
+            Duration::from_secs(2),
+        )
+        .expect("prepare migration under exclusive lock");
+        assert!(prepared.backup_path.is_file());
+        assert!(prepared.staging_path.is_file());
+
+        let backup = Connection::open(&prepared.backup_path).expect("open verified backup");
+        check_quick_integrity(&backup, "main").expect("backup integrity");
+        let rows: i64 = backup
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .expect("count backup rows");
+        assert_eq!(rows, 2);
+    }
+
 
     #[test]
     fn plaintext_export_creates_verified_encrypted_staging_and_preserves_source() {
