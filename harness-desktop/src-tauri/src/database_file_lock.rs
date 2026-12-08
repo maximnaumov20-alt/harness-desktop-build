@@ -133,9 +133,7 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
-        assert!(
-            matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock)
-        );
+        assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
     }
@@ -170,7 +168,10 @@ mod tests {
             .env("HARNESS_LOCK_PROBE_MODE", "shared")
             .status()
             .unwrap();
-        assert!(status.success(), "child process must acquire a compatible shared lock");
+        assert!(
+            status.success(),
+            "child process must acquire a compatible shared lock"
+        );
     }
 
     #[test]
@@ -186,7 +187,10 @@ mod tests {
             .env("HARNESS_LOCK_PROBE_MODE", "blocked")
             .status()
             .unwrap();
-        assert!(status.success(), "child process must observe the exclusive lock");
+        assert!(
+            status.success(),
+            "child process must observe the exclusive lock"
+        );
     }
 
     #[test]
@@ -200,7 +204,10 @@ mod tests {
 
         let result = DatabaseFileLock::try_acquire(path, LockMode::Shared);
         match mode.as_str() {
-            "shared" => assert!(result.is_ok(), "shared lock should coexist across processes"),
+            "shared" => assert!(
+                result.is_ok(),
+                "shared lock should coexist across processes"
+            ),
             "blocked" => assert!(
                 matches!(result, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
                 "exclusive lock must block another process"
