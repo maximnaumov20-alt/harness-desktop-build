@@ -126,7 +126,6 @@ impl ApiContractError {
     }
 }
 
-
 /// In-memory verifier for a single remote API bearer token.
 ///
 /// The plaintext token is returned only once by `generate`; callers must
@@ -180,7 +179,9 @@ impl RemoteApiToken {
         self.digest
             .iter()
             .zip(candidate_digest.iter())
-            .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
+            .fold(0_u8, |difference, (left, right)| {
+                difference | (left ^ right)
+            })
             == 0
     }
 }
