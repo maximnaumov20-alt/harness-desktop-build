@@ -426,7 +426,9 @@ fn open_journal_file(path: &Path) -> Result<File, JournalError> {
         )
     };
     if succeeded == 0 {
-        return Err(JournalError::Io(std::io::Error::last_os_error().to_string()));
+        return Err(JournalError::Io(
+            std::io::Error::last_os_error().to_string(),
+        ));
     }
     if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(JournalError::InvalidPath(
@@ -438,8 +440,8 @@ fn open_journal_file(path: &Path) -> Result<File, JournalError> {
 
 #[cfg(not(windows))]
 fn open_journal_file(path: &Path) -> Result<File, JournalError> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| JournalError::Io(error.to_string()))?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|error| JournalError::Io(error.to_string()))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(JournalError::InvalidPath(
             "журнал должен быть обычным файлом, не ссылкой".to_string(),
