@@ -1,0 +1,208 @@
+//! Versioned, transport-neutral contract for the Windows Harness server.
+//!
+//! The Android client must not choose model endpoints, model IDs, or filesystem
+//! paths. Those remain server-owned so requests always pass through Model Router
+//! and the server's permission checks. This module deliberately does not start a
+//! network listener; transport must be added only with authentication and TLS.
+
+use serde::{Deserialize, Serialize};
+
+pub const API_VERSION: u16 = 1;
+pub const MAX_REQUEST_ID_BYTES: usize = 64;
+pub const MAX_PROMPT_BYTES: usize = 20_000;
+pub const MAX_HISTORY_MESSAGES: usize = 100;
+pub const MAX_HISTORY_MESSAGE_BYTES: usize = 100_000;
+pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatRequest {
+    pub api_version: u16,
+    pub request_id: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub history: Vec<RemoteChatMessage>,
+}
+
+impl ChatRequest {
+    /// Validate untrusted client input before it reaches the existing agent core.
+    /// The client cannot supply a model name, runtime URL, or workspace path.
+    pub fn validate(&self) -> Result<(), ApiContractError> {
+        if self.api_version != API_VERSION {
+            return Err(ApiContractError::UnsupportedVersion);
+        }
+        if self.request_id.is_empty()
+            || self.request_id.len() > MAX_REQUEST_ID_BYTES
+            || !self
+                .request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(ApiContractError::InvalidRequestId);
+        }
+        if self.prompt.trim().is_empty() || self.prompt.len() > MAX_PROMPT_BYTES {
+            return Err(ApiContractError::InvalidPrompt);
+        }
+        if self.history.len() > MAX_HISTORY_MESSAGES {
+            return Err(ApiContractError::HistoryTooLarge);
+        }
+
+        let mut total_bytes = 0usize;
+        for message in &self.history {
+            if !matches!(message.role.as_str(), "user" | "assistant") {
+                return Err(ApiContractError::InvalidHistoryRole);
+            }
+            if message.content.len() > MAX_HISTORY_MESSAGE_BYTES {
+                return Err(ApiContractError::HistoryTooLarge);
+            }
+            total_bytes = total_bytes.saturating_add(message.content.len());
+            if total_bytes > MAX_HISTORY_BYTES {
+                return Err(ApiContractError::HistoryTooLarge);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub api_version: u16,
+    pub server_version: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ChatStreamEvent {
+    Started { request_id: String },
+    Token { text: String },
+    Status { message: String },
+    Completed { request_id: String },
+    Failed { request_id: String, error: ApiError },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiContractError {
+    UnsupportedVersion,
+    InvalidRequestId,
+    InvalidPrompt,
+    HistoryTooLarge,
+    InvalidHistoryRole,
+}
+
+impl ApiContractError {
+    pub fn as_api_error(self) -> ApiError {
+        let (code, message) = match self {
+            Self::UnsupportedVersion => ("unsupported_version", "Unsupported API version"),
+            Self::InvalidRequestId => ("invalid_request_id", "Request ID is invalid"),
+            Self::InvalidPrompt => ("invalid_prompt", "Prompt is empty or exceeds the size limit"),
+            Self::HistoryTooLarge => ("history_too_large", "Chat history exceeds configured limits"),
+            Self::InvalidHistoryRole => ("invalid_history_role", "Chat history contains an unsupported role"),
+        };
+        ApiError {
+            code: code.to_owned(),
+            message: message.to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_request() -> ChatRequest {
+        ChatRequest {
+            api_version: API_VERSION,
+            request_id: "android-req_01".into(),
+            prompt: "Привет".into(),
+            history: vec![RemoteChatMessage {
+                role: "user".into(),
+                content: "Предыдущий вопрос".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn accepts_valid_android_request() {
+        assert_eq!(valid_request().validate(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_unsupported_api_version() {
+        let mut request = valid_request();
+        request.api_version = API_VERSION + 1;
+        assert_eq!(request.validate(), Err(ApiContractError::UnsupportedVersion));
+    }
+
+    #[test]
+    fn rejects_invalid_request_id() {
+        let mut request = valid_request();
+        request.request_id = "../memory.sqlite".into();
+        assert_eq!(request.validate(), Err(ApiContractError::InvalidRequestId));
+    }
+
+    #[test]
+    fn rejects_empty_or_oversized_prompt() {
+        let mut request = valid_request();
+        request.prompt = "  ".into();
+        assert_eq!(request.validate(), Err(ApiContractError::InvalidPrompt));
+
+        request.prompt = "x".repeat(MAX_PROMPT_BYTES + 1);
+        assert_eq!(request.validate(), Err(ApiContractError::InvalidPrompt));
+    }
+
+    #[test]
+    fn rejects_unsupported_history_roles() {
+        let mut request = valid_request();
+        request.history[0].role = "system".into();
+        assert_eq!(request.validate(), Err(ApiContractError::InvalidHistoryRole));
+    }
+
+    #[test]
+    fn rejects_history_count_and_byte_overflow() {
+        let mut request = valid_request();
+        request.history = (0..=MAX_HISTORY_MESSAGES)
+            .map(|_| RemoteChatMessage {
+                role: "user".into(),
+                content: "x".into(),
+            })
+            .collect();
+        assert_eq!(request.validate(), Err(ApiContractError::HistoryTooLarge));
+
+        request.history = vec![RemoteChatMessage {
+            role: "user".into(),
+            content: "x".repeat(MAX_HISTORY_MESSAGE_BYTES + 1),
+        }];
+        assert_eq!(request.validate(), Err(ApiContractError::HistoryTooLarge));
+    }
+
+    #[test]
+    fn serializes_stream_events_with_stable_discriminator() {
+        let event = ChatStreamEvent::Token {
+            text: "Ответ".into(),
+        };
+        let value = serde_json::to_value(event).expect("event serializes");
+        assert_eq!(value["type"], "token");
+        assert_eq!(value["text"], "Ответ");
+    }
+
+    #[test]
+    fn request_contract_roundtrips() {
+        let request = valid_request();
+        let encoded = serde_json::to_vec(&request).expect("request serializes");
+        let decoded: ChatRequest =
+            serde_json::from_slice(&encoded).expect("request deserializes");
+        assert_eq!(decoded, request);
+    }
+}
