@@ -134,7 +134,11 @@ impl MigrationJournal {
             },
             durability_uncertain: false,
         };
-        journal.append_record(MigrationPhase::Prepared, true)?;
+        if let Err(error) = journal.append_record(MigrationPhase::Prepared, true) {
+            drop(journal.file);
+            let _ = std::fs::remove_file(&journal.path);
+            return Err(error);
+        }
         Ok(journal)
     }
 
@@ -317,16 +321,11 @@ impl MigrationJournal {
         {
             // A failed sync has ambiguous durability. Try to remove a partial
             // append, but never continue using this instance after the failure.
-            let truncated = self
+            let _ = self
                 .file
                 .set_len(start)
-                .and_then(|()| self.file.sync_all())
-                .is_ok();
-            if !truncated {
-                self.durability_uncertain = true;
-            } else {
-                self.durability_uncertain = true;
-            }
+                .and_then(|()| self.file.sync_all());
+            self.durability_uncertain = true;
             return Err(JournalError::Io(error.to_string()));
         }
 
