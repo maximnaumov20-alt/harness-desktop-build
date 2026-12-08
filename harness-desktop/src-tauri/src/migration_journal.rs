@@ -169,6 +169,7 @@ impl MigrationJournal {
                 "открытый объект журнала не является обычным файлом".to_string(),
             ));
         }
+        validate_single_link(&opened_metadata)?;
 
         const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
         if opened_metadata.len() > MAX_JOURNAL_BYTES {
@@ -412,6 +413,38 @@ impl LockedMigrationJournal {
     }
 }
 
+#[cfg(unix)]
+fn validate_single_link(metadata: &std::fs::Metadata) -> Result<(), JournalError> {
+    use std::os::unix::fs::MetadataExt;
+
+    if metadata.nlink() != 1 {
+        return Err(JournalError::InvalidPath(
+            "журнал не должен иметь дополнительные жёсткие ссылки".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_single_link(metadata: &std::fs::Metadata) -> Result<(), JournalError> {
+    use std::os::windows::fs::MetadataExt;
+
+    match metadata.number_of_links() {
+        Some(1) => Ok(()),
+        Some(_) => Err(JournalError::InvalidPath(
+            "журнал не должен иметь дополнительные жёсткие ссылки".to_string(),
+        )),
+        None => Err(JournalError::InvalidPath(
+            "не удалось проверить число жёстких ссылок журнала".to_string(),
+        )),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn validate_single_link(_metadata: &std::fs::Metadata) -> Result<(), JournalError> {
+    Ok(())
+}
+
 fn hash_record(
     version: u32,
     sequence: u64,
@@ -435,6 +468,25 @@ mod tests {
     use super::{JournalError, MigrationJournal, MigrationPhase};
     use std::fs;
     use std::io::Write;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn journal_rejects_files_with_additional_hard_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("migration.journal");
+        let alias = directory.path().join("journal-alias");
+
+        let journal = MigrationJournal::create(&path).unwrap();
+        drop(journal);
+        fs::hard_link(&path, &alias).unwrap();
+
+        assert!(matches!(
+            MigrationJournal::open(&path),
+            Err(JournalError::InvalidPath(_))
+        ));
+        assert!(path.exists());
+        assert!(alias.exists());
+    }
 
     #[test]
     fn journal_persists_and_reopens_valid_transitions() {
