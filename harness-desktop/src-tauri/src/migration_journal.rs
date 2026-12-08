@@ -49,10 +49,7 @@ impl MigrationPhase {
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Verified | Self::RolledBack | Self::Aborted
-        )
+        matches!(self, Self::Verified | Self::RolledBack | Self::Aborted)
     }
 }
 
@@ -443,9 +440,7 @@ mod tests {
         let path = directory.path().join("migration.journal");
         let mut journal = MigrationJournal::create(&path).unwrap();
 
-        journal
-            .transition(MigrationPhase::CutoverStarted)
-            .unwrap();
+        journal.transition(MigrationPhase::CutoverStarted).unwrap();
         journal
             .transition(MigrationPhase::RecoveryRequired)
             .unwrap();
