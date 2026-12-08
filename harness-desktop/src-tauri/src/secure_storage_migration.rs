@@ -354,7 +354,10 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("read migrated AUTOINCREMENT sequence");
-        assert_eq!(sequence, 4, "sqlite_sequence must advance with the inserted row");
+        assert_eq!(
+            sequence, 4,
+            "sqlite_sequence must advance with the inserted row"
+        );
 
         let trigger_count: i64 = encrypted
             .query_row(
