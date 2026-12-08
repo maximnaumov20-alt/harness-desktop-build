@@ -127,7 +127,7 @@ mod tests {
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
         assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock
-            || error.raw_os_error().is_some()));
+            || error.raw_os_error() == Some(33)));
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
     }
