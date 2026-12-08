@@ -61,7 +61,7 @@ impl LifecycleCoordinator {
 
     /// Admit a connection and keep its lease until the connection is dropped.
     pub fn acquire_connection(&self, timeout: Duration) -> Result<ConnectionLease, LifecycleError> {
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
         let mut state = self
             .inner
             .state
@@ -69,7 +69,7 @@ impl LifecycleCoordinator {
             .map_err(|_| LifecycleError::Poisoned)?;
 
         while state.migration_active {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 return Err(LifecycleError::TimedOut);
             }
@@ -272,6 +272,20 @@ mod tests {
 
         let second = coordinator.begin_migration(WAIT).unwrap();
         drop(second);
+    }
+
+    #[test]
+    fn very_large_timeout_does_not_overflow_instant_deadline() {
+        let coordinator = LifecycleCoordinator::new();
+        let connection = coordinator
+            .acquire_connection(Duration::MAX)
+            .expect("large timeout should not overflow");
+        drop(connection);
+
+        let migration = coordinator
+            .begin_migration(Duration::MAX)
+            .expect("large migration timeout should not overflow");
+        drop(migration);
     }
 
     #[test]
