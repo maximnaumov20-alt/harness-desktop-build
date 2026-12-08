@@ -203,7 +203,7 @@ mod tests {
     use super::{LifecycleCoordinator, LifecycleError};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const WAIT: Duration = Duration::from_secs(2);
 
@@ -212,22 +212,26 @@ mod tests {
         let coordinator = LifecycleCoordinator::new();
         let connection = coordinator.acquire_connection(WAIT).unwrap();
         let worker_coordinator = coordinator.clone();
-        let (started_tx, started_rx) = mpsc::channel();
         let (migration_tx, migration_rx) = mpsc::channel();
 
         let worker = thread::spawn(move || {
-            started_tx.send(()).unwrap();
             let lease = worker_coordinator.begin_migration(WAIT).unwrap();
             migration_tx.send(()).unwrap();
             drop(lease);
         });
 
-        started_rx.recv().unwrap();
-        assert!(migration_rx.recv_timeout(Duration::from_millis(50)).is_err());
-        assert_eq!(
-            coordinator.acquire_connection(Duration::from_millis(30)).err(),
-            Some(LifecycleError::TimedOut)
-        );
+        // Wait until the migration gate is observably closed. The worker may
+        // not have been scheduled immediately after spawn.
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match coordinator.acquire_connection(Duration::from_millis(5)) {
+                Ok(lease) => drop(lease),
+                Err(LifecycleError::TimedOut) => break,
+                Err(error) => panic!("unexpected lifecycle error: {error}"),
+            }
+            assert!(Instant::now() < deadline, "migration gate was never closed");
+        }
+        assert!(migration_rx.recv_timeout(Duration::from_millis(30)).is_err());
 
         drop(connection);
         migration_rx.recv_timeout(WAIT).unwrap();
