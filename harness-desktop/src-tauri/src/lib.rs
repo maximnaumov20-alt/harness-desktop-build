@@ -7,6 +7,7 @@ pub mod migration_manifest;
 pub mod migration_recovery;
 pub mod permission_gate;
 pub mod remote_api;
+pub mod remote_server;
 #[cfg(windows)]
 pub mod secure_storage;
 #[cfg(windows)]
@@ -8003,6 +8004,22 @@ mod github_integration {
     
 }
 
+#[tauri::command]
+fn remote_api_generate_token(app: tauri::AppHandle) -> Result<String, String> {
+    let (verifier, token) = remote_api::RemoteApiToken::generate()
+        .map_err(|error| error.to_string())?;
+    let digest = verifier.digest_hex();
+    let db = open_memory_db(&app)?;
+    db.execute(
+        "INSERT INTO app_settings(key,value,updated_at) VALUES('remote_api_token_sha256',?1,CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP",
+        [digest],
+    ).map_err(|error| format!("Не удалось сохранить verifier удалённого API: {error}"))?;
+    remote_server::install_token(verifier)?;
+    remote_server::start_if_configured(app);
+    Ok(token)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -8014,6 +8031,7 @@ pub fn run() {
             app.manage(permission_gate::ApprovalCoordinator::new());
             db.execute("UPDATE workflow_runs SET status='interrupted',updated_at=CURRENT_TIMESTAMP WHERE status='running'", [])?;
             drop(db);
+            remote_server::start_if_configured(handle.clone());
             // Queued work is safe to dispatch after startup. Interrupted work
             // is intentionally not replayed automatically because its last
             // external side effect may have completed before the crash.
@@ -8022,7 +8040,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![check_model_server, list_models, inspect_runtime, get_system_telemetry, run_model_benchmark, list_benchmark_runs, get_llm_capacity, list_gguf_models, list_llama_profiles, save_llama_profile, delete_llama_profile, list_agent_model_profiles, save_agent_model_profile, delete_agent_model_profile, get_llama_server_status, probe_llama_health, get_runtime_settings, save_runtime_settings, list_runtime_events, start_llama_server, start_llama_profile, switch_llama_profile, inspect_llama_profile, restart_llama_server, get_llama_server_log, stop_llama_server, list_model_routes, save_model_route, delete_model_route, route_model, list_workspace, run_agent, run_team, get_medical_data_consent, set_medical_data_consent, save_memory, list_memories, search_memories, delete_memory, list_agent_profiles, save_agent_profile, delete_agent_profile, run_custom_agent, list_workflows, save_workflow, delete_workflow, run_workflow, start_workflow, get_workflow_run_result, resume_workflow_run, enqueue_workflow, start_next_queued_workflow, cancel_workflow_run, list_workflow_runs, list_mcp_servers, save_mcp_server, delete_mcp_server, discover_mcp_tools, approval_queue_status, list_pending_actions, decide_pending_action, github_integration::github_start_device_flow, github_integration::github_poll_device_flow, github_integration::github_get_status, github_integration::github_list_repositories, github_integration::github_disconnect, check_for_updates, download_update_installer, install_downloaded_update, open_update_release])
+        .invoke_handler(tauri::generate_handler![check_model_server, list_models, inspect_runtime, get_system_telemetry, run_model_benchmark, list_benchmark_runs, get_llm_capacity, list_gguf_models, list_llama_profiles, save_llama_profile, delete_llama_profile, list_agent_model_profiles, save_agent_model_profile, delete_agent_model_profile, get_llama_server_status, probe_llama_health, get_runtime_settings, save_runtime_settings, list_runtime_events, start_llama_server, start_llama_profile, switch_llama_profile, inspect_llama_profile, restart_llama_server, get_llama_server_log, stop_llama_server, list_model_routes, save_model_route, delete_model_route, route_model, list_workspace, run_agent, run_team, get_medical_data_consent, set_medical_data_consent, save_memory, list_memories, search_memories, delete_memory, list_agent_profiles, save_agent_profile, delete_agent_profile, run_custom_agent, list_workflows, save_workflow, delete_workflow, run_workflow, start_workflow, get_workflow_run_result, resume_workflow_run, enqueue_workflow, start_next_queued_workflow, cancel_workflow_run, list_workflow_runs, list_mcp_servers, save_mcp_server, delete_mcp_server, discover_mcp_tools, approval_queue_status, list_pending_actions, decide_pending_action, github_integration::github_start_device_flow, github_integration::github_poll_device_flow, github_integration::github_get_status, github_integration::github_list_repositories, github_integration::github_disconnect, remote_api_generate_token, check_for_updates, download_update_installer, install_downloaded_update, open_update_release])
         .run(tauri::generate_context!())
         .expect("ошибка запуска Harness Desktop");
 }
