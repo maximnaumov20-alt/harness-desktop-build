@@ -112,6 +112,7 @@ impl Drop for DatabaseFileLock {
 mod tests {
     use super::{DatabaseFileLock, LockMode};
     use std::io;
+    use std::process::Command;
     use std::thread;
     use std::time::Duration;
 
@@ -154,6 +155,58 @@ mod tests {
         drop(exclusive);
         let shared = worker.join().unwrap();
         drop(shared);
+    }
+
+    #[test]
+    fn shared_lock_is_visible_across_processes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let _parent_lock = DatabaseFileLock::acquire(&path, LockMode::Shared).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("tests::child_process_lock_probe")
+            .arg("--nocapture")
+            .env("HARNESS_LOCK_PROBE_PATH", &path)
+            .env("HARNESS_LOCK_PROBE_MODE", "shared")
+            .status()
+            .unwrap();
+        assert!(status.success(), "child process must acquire a compatible shared lock");
+    }
+
+    #[test]
+    fn exclusive_lock_is_visible_across_processes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let _parent_lock = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("tests::child_process_lock_probe")
+            .arg("--nocapture")
+            .env("HARNESS_LOCK_PROBE_PATH", &path)
+            .env("HARNESS_LOCK_PROBE_MODE", "blocked")
+            .status()
+            .unwrap();
+        assert!(status.success(), "child process must observe the exclusive lock");
+    }
+
+    #[test]
+    fn child_process_lock_probe() {
+        let (Ok(path), Ok(mode)) = (
+            std::env::var("HARNESS_LOCK_PROBE_PATH"),
+            std::env::var("HARNESS_LOCK_PROBE_MODE"),
+        ) else {
+            return;
+        };
+
+        let result = DatabaseFileLock::try_acquire(path, LockMode::Shared);
+        match mode.as_str() {
+            "shared" => assert!(result.is_ok(), "shared lock should coexist across processes"),
+            "blocked" => assert!(
+                matches!(result, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+                "exclusive lock must block another process"
+            ),
+            _ => panic!("unknown child lock probe mode"),
+        }
     }
 
     #[test]
