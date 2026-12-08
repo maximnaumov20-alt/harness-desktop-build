@@ -6,12 +6,15 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
-    LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    LockFileEx, UnlockFileEx, FILE_FLAG_OPEN_REPARSE_POINT, LOCKFILE_EXCLUSIVE_LOCK,
+    LOCKFILE_FAIL_IMMEDIATELY,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
@@ -49,12 +52,39 @@ impl DatabaseFileLock {
         Self::acquire_inner(path.as_ref(), mode, true)
     }
 
+    fn validate_lock_file(file: &File) -> io::Result<()> {
+        let metadata = file.metadata()?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "database lock path must not be a reparse point",
+            ));
+        }
+        if metadata.number_of_links() != 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "database lock file must have exactly one hard link",
+            ));
+        }
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "database lock path must be a regular file",
+            ));
+        }
+        Ok(())
+    }
+
     fn acquire_inner(path: &Path, mode: LockMode, nonblocking: bool) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
+            // Open the reparse point itself instead of following it. Metadata
+            // checks below then validate the handle actually being locked.
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
+        Self::validate_lock_file(&file)?;
 
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
         let mut flags = 0;
@@ -214,6 +244,18 @@ mod tests {
             ),
             _ => panic!("unknown child lock probe mode"),
         }
+    }
+
+    #[test]
+    fn lock_file_with_multiple_hard_links_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("memory.lock");
+        let alias = directory.path().join("memory-alias.lock");
+        std::fs::write(&path, b"lock").unwrap();
+        std::fs::hard_link(&path, &alias).unwrap();
+
+        let error = DatabaseFileLock::try_acquire(&path, LockMode::Shared).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
