@@ -6,9 +6,8 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
-use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::HANDLE;
@@ -254,7 +253,10 @@ mod tests {
         std::fs::write(&path, b"lock").unwrap();
         std::fs::hard_link(&path, &alias).unwrap();
 
-        let error = DatabaseFileLock::try_acquire(&path, LockMode::Shared).unwrap_err();
+        let error = match DatabaseFileLock::try_acquire(&path, LockMode::Shared) {
+            Err(error) => error,
+            Ok(_guard) => panic!("multiply-linked lock file must be rejected"),
+        };
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
