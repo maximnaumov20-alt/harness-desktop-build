@@ -316,7 +316,10 @@ mod tests {
     fn artifacts_must_share_a_parent_directory() {
         let mut value = manifest();
         value.staging.canonical_path = "C:/Other/db.staging".to_string();
-        assert!(matches!(value.validate(), Err(ManifestError::InvalidPath(_))));
+        assert!(matches!(
+            value.validate(),
+            Err(ManifestError::InvalidPath(_))
+        ));
     }
 
     #[test]
