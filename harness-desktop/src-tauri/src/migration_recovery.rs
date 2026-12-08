@@ -295,12 +295,7 @@ mod tests {
                     ];
                     artifacts[position] = status;
                     assert_eq!(
-                        decide_recovery(snapshot(
-                            phase,
-                            artifacts[0],
-                            artifacts[1],
-                            artifacts[2],
-                        )),
+                        decide_recovery(snapshot(phase, artifacts[0], artifacts[1], artifacts[2],)),
                         RecoveryDecision::RequireManualIntervention,
                         "phase {phase:?}, artifact position {position}, status {status:?}"
                     );
@@ -315,7 +310,10 @@ mod tests {
             for (backup, staging) in [
                 (ArtifactStatus::Missing, ArtifactStatus::Missing),
                 (ArtifactStatus::VerifiedEncrypted, ArtifactStatus::Missing),
-                (ArtifactStatus::VerifiedPlaintext, ArtifactStatus::VerifiedPlaintext),
+                (
+                    ArtifactStatus::VerifiedPlaintext,
+                    ArtifactStatus::VerifiedPlaintext,
+                ),
             ] {
                 assert_eq!(
                     decide_recovery(snapshot(
