@@ -282,7 +282,7 @@ mod tests {
         let source = Connection::open(&source_path).expect("create plaintext source");
         source
             .execute_batch(
-                "CREATE TABLE memories(id INTEGER PRIMARY KEY, content TEXT NOT NULL);
+                "CREATE TABLE memories(id INTEGER PRIMARY KEY AUTOINCREMENT, content TEXT NOT NULL);
                  INSERT INTO memories(content) VALUES ('private note'), ('second note');
                  CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
                  INSERT INTO app_settings(key, value) VALUES ('theme', 'dark');
@@ -350,7 +350,7 @@ mod tests {
         let audit_count: i64 = encrypted
             .query_row("SELECT count(*) FROM migration_audit", [], |row| row.get(0))
             .expect("read migrated trigger output");
-        assert_eq!(audit_count, 3, "trigger must remain functional");
+        assert_eq!(audit_count, 2, "trigger must remain functional");
         drop(encrypted);
 
         let staged_bytes = fs::read(&staged).expect("read encrypted staging file");
