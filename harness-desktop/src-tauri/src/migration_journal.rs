@@ -171,21 +171,26 @@ impl MigrationJournal {
             ));
         }
 
+        const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
+        if opened_metadata.len() > MAX_JOURNAL_BYTES {
+            return Err(JournalError::Corrupt(format!(
+                "размер журнала превышает лимит {MAX_JOURNAL_BYTES} байт"
+            )));
+        }
+
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|error| JournalError::Io(error.to_string()))?;
         let complete_length = bytes
             .iter()
-            .rposition(|byte| *byte == b'\n')
+            .rposition(|byte| *byte == b'\\n')
             .map(|index| index + 1)
             .ok_or_else(|| JournalError::Corrupt("нет ни одной полной записи".to_string()))?;
-
-        if complete_length != bytes.len() {
-            file.set_len(complete_length as u64)
-                .and_then(|()| file.sync_all())
-                .map_err(|error| JournalError::Io(error.to_string()))?;
-            bytes.truncate(complete_length);
-        }
+        let has_incomplete_tail = complete_length != bytes.len();
+        // Validate the entire committed prefix before mutating the file. A
+        // corrupt committed record must never cause even a torn tail to be
+        // silently truncated as a side effect of opening the journal.
+        bytes.truncate(complete_length);
 
         let mut previous_hash = GENESIS_HASH.to_string();
         let mut expected_sequence = 0_u64;
@@ -250,6 +255,11 @@ impl MigrationJournal {
         let current = current.ok_or_else(|| {
             JournalError::Corrupt("журнал не содержит записей состояния".to_string())
         })?;
+        if has_incomplete_tail {
+            file.set_len(complete_length as u64)
+                .and_then(|()| file.sync_all())
+                .map_err(|error| JournalError::Io(error.to_string()))?;
+        }
         file.seek(SeekFrom::End(0))
             .map_err(|error| JournalError::Io(error.to_string()))?;
 
