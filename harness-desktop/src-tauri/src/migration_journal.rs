@@ -148,19 +148,7 @@ impl MigrationJournal {
     /// discarded because it cannot represent a fully committed transition.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, JournalError> {
         let path = path.as_ref().to_path_buf();
-        let metadata = std::fs::symlink_metadata(&path)
-            .map_err(|error| JournalError::Io(error.to_string()))?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(JournalError::InvalidPath(
-                "журнал должен быть обычным файлом, не ссылкой".to_string(),
-            ));
-        }
-
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|error| JournalError::Io(error.to_string()))?;
+        let mut file = open_journal_file(&path)?;
         let opened_metadata = file
             .metadata()
             .map_err(|error| JournalError::Io(error.to_string()))?;
@@ -411,6 +399,57 @@ impl LockedMigrationJournal {
     pub fn transition(&mut self, next: MigrationPhase) -> Result<(), JournalError> {
         self.journal.transition(next)
     }
+}
+
+#[cfg(windows)]
+fn open_journal_file(path: &Path) -> Result<File, JournalError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|error| JournalError::Io(error.to_string()))?;
+
+    let mut information: windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION =
+        unsafe { std::mem::zeroed() };
+    // SAFETY: the output structure is writable and the opened handle remains valid.
+    let succeeded = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&file)
+                as windows_sys::Win32::Foundation::HANDLE,
+            &mut information,
+        )
+    };
+    if succeeded == 0 {
+        return Err(JournalError::Io(std::io::Error::last_os_error().to_string()));
+    }
+    if information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(JournalError::InvalidPath(
+            "журнал не должен быть точкой повторной обработки или ссылкой".to_string(),
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(windows))]
+fn open_journal_file(path: &Path) -> Result<File, JournalError> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| JournalError::Io(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(JournalError::InvalidPath(
+            "журнал должен быть обычным файлом, не ссылкой".to_string(),
+        ));
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| JournalError::Io(error.to_string()))
 }
 
 #[cfg(unix)]
