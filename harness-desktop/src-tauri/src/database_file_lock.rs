@@ -6,14 +6,14 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::Path;
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
 
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
     LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
-use windows_sys::Win32::Foundation::HANDLE;
 
 const LOCK_RANGE_LOW: u32 = u32::MAX;
 const LOCK_RANGE_HIGH: u32 = u32::MAX;
@@ -126,8 +126,10 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
-        assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock
-            || error.raw_os_error() == Some(33)));
+        assert!(
+            matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock
+            || error.raw_os_error() == Some(33))
+        );
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
     }
