@@ -305,5 +305,4 @@ mod tests {
         assert!(restored.verify(&token));
         assert!(RemoteApiToken::from_token("not-a-token").is_err());
     }
-
 }
