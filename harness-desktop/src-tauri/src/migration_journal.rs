@@ -44,7 +44,6 @@ impl MigrationPhase {
                 | (Self::RollbackStarted, Self::RecoveryRequired)
                 | (Self::RecoveryRequired, Self::Verified)
                 | (Self::RecoveryRequired, Self::RolledBack)
-                | (Self::RecoveryRequired, Self::Aborted)
         )
     }
 
@@ -540,6 +539,27 @@ mod tests {
             before,
             "opening a corrupt journal must not mutate its bytes"
         );
+    }
+
+    #[test]
+    fn recovery_required_cannot_be_marked_aborted_after_cutover_may_have_started() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("migration.journal");
+        let mut journal = MigrationJournal::create(&path).unwrap();
+
+        journal.transition(MigrationPhase::CutoverStarted).unwrap();
+        journal
+            .transition(MigrationPhase::RecoveryRequired)
+            .unwrap();
+
+        assert!(matches!(
+            journal.transition(MigrationPhase::Aborted),
+            Err(JournalError::InvalidTransition {
+                from: MigrationPhase::RecoveryRequired,
+                to: MigrationPhase::Aborted
+            })
+        ));
+        assert_eq!(journal.current().phase, MigrationPhase::RecoveryRequired);
     }
 
     #[test]
