@@ -1,4 +1,3 @@
-//! Conservative, read-only decision logic for interrupted database migrations.
 //!
 //! This module classifies an observed set of artifacts against the durable journal
 //! phase. It never opens, renames, replaces, or deletes files and must not be treated
@@ -109,8 +108,8 @@ pub fn decide_recovery(snapshot: RecoverySnapshot) -> RecoveryDecision {
             // A terminal journal phase is not enough by itself: all retained
             // artifacts must still match the completed rollback layout.
             if production == A::VerifiedPlaintext
-                && backup == A::VerifiedPlaintext
-                && matches!(staging, A::Missing | A::VerifiedEncrypted)
+                && matches!(backup, A::Missing | A::VerifiedPlaintext)
+                && staging == A::Missing
             {
                 D::RollbackComplete
             } else {
@@ -310,7 +309,6 @@ mod tests {
     fn terminal_phases_reject_inconsistent_backup_or_staging() {
         for phase in [MigrationPhase::RolledBack] {
             for (backup, staging) in [
-                (ArtifactStatus::Missing, ArtifactStatus::Missing),
                 (ArtifactStatus::VerifiedEncrypted, ArtifactStatus::Missing),
                 (
                     ArtifactStatus::VerifiedPlaintext,
