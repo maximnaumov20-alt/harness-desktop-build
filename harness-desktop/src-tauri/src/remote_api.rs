@@ -177,7 +177,11 @@ impl RemoteApiToken {
             return Err("remote API token digest must be 32 bytes encoded as hexadecimal");
         }
         let mut digest = [0_u8; 32];
-        for (index, pair) in encoded.as_bytes().chunks_exact(2).enumerate() {
+        let (pairs, remainder) = encoded.as_bytes().as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err("invalid digest");
+        }
+        for (index, pair) in pairs.iter().enumerate() {
             let high = (pair[0] as char).to_digit(16).ok_or("invalid digest")?;
             let low = (pair[1] as char).to_digit(16).ok_or("invalid digest")?;
             digest[index] = ((high << 4) | low) as u8;
