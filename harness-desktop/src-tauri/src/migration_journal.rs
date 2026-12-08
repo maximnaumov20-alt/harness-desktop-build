@@ -559,11 +559,16 @@ mod tests {
         let mut journal = LockedMigrationJournal::create(&path).unwrap();
         journal.transition(MigrationPhase::CutoverStarted).unwrap();
 
-        // A second exclusive acquisition cannot open the same journal while
-        // the first handle is alive. The underlying lock primitive is tested
-        // separately for cross-process behavior.
-        let second = LockedMigrationJournal::open(&path);
-        assert!(matches!(second, Err(JournalError::Io(_))));
+        // Probe the persistent sidecar lock without waiting for the wrapper's
+        // bounded timeout. The lock primitive has separate cross-process tests.
+        use crate::database_file_lock::{DatabaseFileLock, LockMode};
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        let probe = DatabaseFileLock::try_acquire(
+            std::path::PathBuf::from(lock_path),
+            LockMode::Exclusive,
+        );
+        assert_eq!(probe.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 
         drop(journal);
         let reopened = LockedMigrationJournal::open(&path).unwrap();
