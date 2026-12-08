@@ -33,6 +33,7 @@ jobs:
       - name: Install stable Rust formatter
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
         with:
+          toolchain: stable
           components: rustfmt
 
       - name: Validate Cargo.lock is synchronized
