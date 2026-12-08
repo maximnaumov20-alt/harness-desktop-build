@@ -269,7 +269,6 @@ pub fn export_plaintext_to_encrypted_staging(
     Ok(staging.preserve())
 }
 
-
 /// Result of a guarded migration preparation. The plaintext source is untouched;
 /// the verified backup is retained for recovery if a later cutover fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,12 +290,10 @@ pub fn prepare_encrypted_migration(
     use crate::database_file_lock::{DatabaseFileLock, LockMode};
 
     let source_path = source_path.as_ref();
-    let _exclusive_lock = DatabaseFileLock::acquire_timeout(
-        lock_path,
-        LockMode::Exclusive,
-        lock_timeout,
-    )
-    .map_err(|error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"))?;
+    let _exclusive_lock =
+        DatabaseFileLock::acquire_timeout(lock_path, LockMode::Exclusive, lock_timeout).map_err(
+            |error| format!("Не удалось получить эксклюзивную блокировку базы: {error}"),
+        )?;
 
     let backup_path = create_verified_plaintext_backup(source_path)?;
     let staging_path = export_plaintext_to_encrypted_staging(source_path, staging_path, key)
@@ -350,7 +347,9 @@ fn create_verified_plaintext_backup(source_path: &Path) -> Result<PathBuf, Strin
         .ok_or_else(|| "Путь резервной копии должен быть корректным UTF-8".to_string())?;
     if let Err(error) = source.execute("VACUUM INTO ?1", [backup_name]) {
         let _ = fs::remove_file(&backup_path);
-        return Err(format!("Не удалось создать резервную копию SQLite: {error}"));
+        return Err(format!(
+            "Не удалось создать резервную копию SQLite: {error}"
+        ));
     }
     drop(source);
 
@@ -359,7 +358,9 @@ fn create_verified_plaintext_backup(source_path: &Path) -> Result<PathBuf, Strin
             .map_err(|error| format!("Не удалось открыть резервную копию: {error}"))?;
         check_quick_integrity(&backup, "main")?;
         if database_snapshot(&backup, "main")? != source_snapshot {
-            return Err("Резервная копия не совпадает со схемой и количеством строк источника".to_string());
+            return Err(
+                "Резервная копия не совпадает со схемой и количеством строк источника".to_string(),
+            );
         }
         Ok(())
     })();
@@ -375,7 +376,6 @@ fn create_verified_plaintext_backup(source_path: &Path) -> Result<PathBuf, Strin
 mod tests {
     use super::*;
     use crate::secure_storage::SecretKey;
-
 
     #[test]
     fn guarded_preparation_creates_verified_backup_and_encrypted_staging() {
@@ -425,7 +425,6 @@ mod tests {
             .expect("count backup rows");
         assert_eq!(rows, 2);
     }
-
 
     #[test]
     fn plaintext_export_creates_verified_encrypted_staging_and_preserves_source() {
