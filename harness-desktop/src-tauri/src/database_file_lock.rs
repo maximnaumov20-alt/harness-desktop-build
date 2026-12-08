@@ -132,7 +132,9 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let exclusive = DatabaseFileLock::acquire(&path, LockMode::Exclusive).unwrap();
         let blocked = DatabaseFileLock::try_acquire(&path, LockMode::Shared);
-        assert!(matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        assert!(
+            matches!(blocked, Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
         drop(exclusive);
         assert!(DatabaseFileLock::try_acquire(&path, LockMode::Shared).is_ok());
     }
