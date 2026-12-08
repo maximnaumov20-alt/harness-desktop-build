@@ -18,6 +18,7 @@ use std::{
     sync::{Arc, OnceLock, RwLock, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
+use rusqlite::OptionalExtension;
 use tauri::Manager;
 use tokio::sync::Semaphore;
 
@@ -82,7 +83,7 @@ pub fn start_if_configured(app: tauri::AppHandle) {
                 }
             };
             if !address.ip().is_loopback()
-                && std::env::var("HARNESS_REMOTE_API_ALLOW_LAN").as_deref() != Ok("1")
+                && !std::env::var("HARNESS_REMOTE_API_ALLOW_LAN").map(|value| value == "1").unwrap_or(false)
             {
                 tracing::error!("LAN bind отклонён: установи HARNESS_REMOTE_API_ALLOW_LAN=1 после настройки firewall");
                 return;
