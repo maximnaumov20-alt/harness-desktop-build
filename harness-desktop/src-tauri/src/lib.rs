@@ -3816,7 +3816,9 @@ async fn run_agent(
     let mut config = AgentConfig { base_url, model };
     let agent_decision = agent::route_conversation(
         &prompt,
-        history.iter().filter_map(|message| message.content.as_deref()),
+        history
+            .iter()
+            .filter_map(|message| message.content.as_deref()),
     );
     let is_medical_request = agent_decision.primary == agent::ModelTarget::MedGemma;
     let has_authoritative_binding = load_agent_model_binding(
