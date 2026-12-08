@@ -1,20 +1,20 @@
 //! Windows cross-process coordination primitive for the local SQLite database.
 //!
-//! This module is deliberately not wired into `open_memory_db` yet. Production use
-//! requires converting every connection path to retain this guard for its full
-//! connection lifetime, then adding WAL checkpoint and recovery coordination.
+//! Production SQLite connections retain this guard for their full connection
+//! lifetime. Exclusive migration orchestration still requires WAL checkpoint
+//! and crash-recovery coordination.
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{
-    LockFileEx, UnlockFileEx, FILE_FLAG_OPEN_REPARSE_POINT, LOCKFILE_EXCLUSIVE_LOCK,
-    LOCKFILE_FAIL_IMMEDIATELY,
+    GetFileInformationByHandle, LockFileEx, UnlockFileEx, BY_HANDLE_FILE_INFORMATION,
+    FILE_FLAG_OPEN_REPARSE_POINT, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
 };
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
@@ -92,7 +92,14 @@ impl DatabaseFileLock {
                 "database lock path must not be a reparse point",
             ));
         }
-        if metadata.number_of_links() != 1 {
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the output structure is writable and the file handle is valid.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut information) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        if information.nNumberOfLinks != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "database lock file must have exactly one hard link",
@@ -237,6 +244,7 @@ mod tests {
         let path = directory.path().join("memory.lock");
         let _parent_lock = DatabaseFileLock::acquire(&path, LockMode::Shared).unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--ignored")
             .arg("--exact")
             .arg("tests::child_process_lock_probe")
             .arg("--nocapture")
@@ -270,13 +278,12 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "invoked only by the cross-process lock tests"]
     fn child_process_lock_probe() {
-        let (Ok(path), Ok(mode)) = (
-            std::env::var("HARNESS_LOCK_PROBE_PATH"),
-            std::env::var("HARNESS_LOCK_PROBE_MODE"),
-        ) else {
-            return;
-        };
+        let path = std::env::var("HARNESS_LOCK_PROBE_PATH")
+            .expect("child lock probe path must be provided");
+        let mode = std::env::var("HARNESS_LOCK_PROBE_MODE")
+            .expect("child lock probe mode must be provided");
 
         let result = DatabaseFileLock::try_acquire(path, LockMode::Shared);
         match mode.as_str() {
